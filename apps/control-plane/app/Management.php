@@ -13,7 +13,7 @@ class Management
 {
     const RIGHTS = ['settings' => 'settings.manage', 'users' => 'users.manage', 'roles' => 'users.manage', 'audit' => 'audit.read', 'reports' => 'reports.read', 'guide' => 'inventory.read'];
 
-    const ABILITIES = ['inventory.read', 'inventory.manage', 'olt.connection.manage', 'onu.label', 'alarm.ack', 'alarm.assign', 'alarm.silence', 'reports.read', 'audit.read', 'settings.manage', 'users.manage'];
+    const ABILITIES = ['inventory.read', 'inventory.manage', 'olt.connection.manage', 'olt.terminal', 'onu.label', 'alarm.ack', 'alarm.assign', 'alarm.silence', 'reports.read', 'audit.read', 'settings.manage', 'users.manage'];
 
     public static function access(Request $request, string $tenant): array
     {

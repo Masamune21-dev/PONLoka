@@ -157,3 +157,44 @@ php artisan schedule:list
 | Polling tidak berjalan | Periksa penjadwal, izin eksekusi pembaca Go, konektivitas UDP, community dan `storage/logs/laravel.log`. |
 | SQLite hanya bisa dibaca | Periksa izin berkas database dan direktori induknya untuk akun aplikasi. |
 | Kunci OLT hilang | Pulihkan `olt.key` asli dari cadangan sebelum melanjutkan. |
+
+## Terminal WebSocket opsional
+
+Dari `apps/control-plane`, jalankan perintah berikut di terminal tambahan setelah `npm ci` dan `npm run build`. Gunakan pengguna Linux dan konfigurasi PHP yang sama dengan aplikasi.
+
+```bash
+npm run terminal
+```
+
+Layanan terminal mendengarkan di `127.0.0.1:8182`. Jika menjalankan Artisan langsung pada 8181 tanpa proksi, browser lokal juga perlu menjangkau 8182. Origin mengikuti `APP_URL`. Jika perlu, atur `OLT_WS_ORIGINS` dalam `.env` dengan daftar URL tepercaya yang dipisahkan koma. Mulai ulang layanan setelah mengubah pengaturan.
+
+### Akses lokal melalui satu port
+
+Jika memakai SSH atau VS Code, cukup teruskan **8181** saat menggunakan [konfigurasi proksi lokal](../scripts/preview-nginx.conf). Proksi meneruskan halaman web ke 8183 dan WebSocket ke 8182. Pertahankan `APP_URL=http://127.0.0.1:8181` dan biarkan layanan terminal berjalan.
+
+1. Hentikan server Artisan yang memakai 8181. Dari `apps/control-plane`, jalankan `php artisan serve --host=127.0.0.1 --port=8183`.
+2. Di terminal lain, dari direktori utama repositori dengan Nginx terpasang, jalankan instans lokal terpisah.
+
+   ```bash
+   preview_dir=$(mktemp -d)
+   nginx -p "$preview_dir/" -c "$PWD/scripts/preview-nginx.conf"
+   ```
+
+3. Buka kembali `http://127.0.0.1:8181`. Pilih **OLT → Detail OLT → CLI**. Pada mode ini browser menghubungi `/ws/olt` pada alamat yang sama.
+
+### HTTPS
+
+Untuk produksi, jalankan `node terminal.mjs` melalui pengelola proses dengan direktori kerja `apps/control-plane` dan aktifkan restart otomatis. Gunakan sesi dan cache database bawaan agar proses web dan terminal berbagi data. Atur `APP_URL` sesuai origin HTTPS dan pastikan Laravel mengenali host serta skema HTTPS yang sama. Tambahkan blok berikut pada server HTTPS Nginx yang melayani aplikasi.
+
+```nginx
+location = /ws/olt {
+    proxy_pass http://127.0.0.1:8182;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 75s;
+}
+```
+
+Browser memakai `wss://` pada halaman HTTPS. Jangan buka port 8182 ke internet. Lihat [akses CLI dan pembacaan SFP](operasional.md#terminal-cli-langsung).

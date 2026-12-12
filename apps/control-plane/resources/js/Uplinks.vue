@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OpticalModule, { type Optics } from "./OpticalModule.vue";
 import { wibStamp } from "./time";
 import { computed, nextTick, ref, watch } from "vue";
 import { useProvision } from "./provision";
@@ -16,6 +17,7 @@ type Uplink = {
     duplex: string;
     native: string;
     vlans: number[];
+    optics?: Optics;
 };
 const manual = ref<Uplink[]>([]);
 const items = computed(() =>
@@ -55,14 +57,14 @@ async function inspect(name: string) {
         "uplink",
         { interface: name },
         t("Baca detail uplink?", "Read uplink details?"),
-        p.connection.ip + " · " + name,
+        p.connection.ip + " · " + name + " · SFP & VLAN",
         true,
     );
     if (res) {
         selected.value = res;
         iface.value = name;
         await nextTick();
-        detail.value?.scrollIntoView({ block: "nearest" });
+        detail.value?.scrollIntoView({ block: "start" });
         q.value = "";
         vid.value = undefined;
     }
@@ -90,7 +92,7 @@ async function change(bind: boolean, vlan: number) {
                   )),
     );
     if (res) {
-        selected.value = res;
+        selected.value = { ...res, optics: selected.value?.optics };
         vid.value = undefined;
         q.value = "";
         manual.value = manual.value.map((i) => (i.name === name ? res : i));
@@ -143,9 +145,9 @@ async function change(bind: boolean, vlan: number) {
                     v-if="selectedPort(i.name)"
                     :disabled="busy"
                     @click="inspect(i.name)"
-                    :aria-label="'Detail VLAN ' + i.name"
+                    :aria-label="'SFP & VLAN ' + i.name"
                 >
-                    Detail VLAN
+                    SFP &amp; VLAN
                 </button>
             </article>
         </div>
@@ -164,8 +166,8 @@ async function change(bind: boolean, vlan: number) {
         </p>
         <small v-if="connection.cli_transport !== 'telnet'">{{
             t(
-                "Atur Telnet di Edit OLT untuk membaca VLAN.",
-                "Configure Telnet in Edit OLT to read VLANs.",
+                "Atur Telnet di Edit OLT untuk membaca SFP dan VLAN.",
+                "Configure Telnet in Edit OLT to read SFP and VLANs.",
             )
         }}</small>
         <details v-else>
@@ -191,9 +193,23 @@ async function change(bind: boolean, vlan: number) {
             </form>
         </details>
     </section>
-    <section class="panel work" v-if="selected" ref="detail">
-        <h2>{{ selected.name }}</h2>
-        <div class="work-grid">
+    <section
+        class="panel work"
+        style="scroll-margin-top: 90px"
+        v-if="selected"
+        ref="detail"
+    >
+        <div class="work-actions">
+            <h2>{{ selected.name }}</h2>
+            <button
+                :disabled="busy"
+                type="button"
+                @click="inspect(selected.name)"
+            >
+                <RefreshCw />{{ t("Baca ulang", "Read again") }}
+            </button>
+        </div>
+        <div class="work-grid port-metrics">
             <div
                 v-for="(value, key) in {
                     Link: selected.link,
@@ -208,6 +224,12 @@ async function change(bind: boolean, vlan: number) {
                 <small>{{ key }}</small><strong>{{ value }}</strong>
             </div>
         </div>
+        <OpticalModule
+            :url="url"
+            :name="selected.name"
+            :data="selected.optics"
+            :en="en"
+        />
         <h2>Tagged VLAN · {{ selected.vlans.length }}</h2>
         <form class="work-actions" @submit.prevent="vid && change(true, vid)">
             <input

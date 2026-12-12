@@ -61,3 +61,19 @@ NMS menyimpan nama dan parameter hasil penguraian beserta waktu pembacaan. Respo
 - Selama dua alamat yang sesuai tercatat, polling menyimpan satu penempatan aktif di asal. Status salinan tampil di detail PON tujuan. Jika polling lengkap melihat kedua port dan hanya menemukan seri di tujuan, NMS menutup penempatan lama dan membuka revisi berikutnya pada identitas yang sama. Duplikat di luar pasangan itu tetap menjalani pemeriksaan konflik.
 
 Perubahan memerlukan izin pengelola inventaris dan koneksi, profil Telnet yang diizinkan, serta konfirmasi. Tabel `olt_changes` mencatat operator, waktu, tujuan dan hasil. Perintah mengubah konfigurasi berjalan. NMS tidak menjalankan penyimpanan global atau rollback CLI otomatis. Jika respons tidak pasti, periksa perangkat sebelum mengulang karena sebagian perintah mungkin sudah diterapkan. Pengujian perubahan dilakukan pada simulator lokal.
+
+## Terminal CLI langsung
+
+Buka halaman OLT, pilih **CLI**, periksa nama perangkat lalu klik **Hubungkan**. Perintah langsung masuk ke sesi perangkat dengan hak akun Telnet tersimpan. Hindari menempelkan beberapa baris sekaligus. Gunakan **Tutup** setelah selesai.
+
+- OLT harus memiliki polling SNMP yang pernah berhasil, pemantauan aktif, serta profil dan izin endpoint Telnet yang valid.
+- Akses membutuhkan izin inventaris dan pengelolaan koneksi. Pengguna juga perlu hak administrator atau izin **Terminal CLI langsung (akses penuh)** di lokasi terkait. Berikan izin ini hanya kepada operator tepercaya.
+- Satu sesi mengunci jalur provisioning OLT yang sama. Tutup terminal sebelum membaca SFP atau mengubah VLAN lewat antarmuka.
+- Tiket berlaku 20 detik untuk satu koneksi. Sesi berakhir setelah 3 menit tanpa input atau maksimal 15 menit. Log audit mencatat pembukaan dan penutupan sesi tanpa merekam isi terminal.
+- WebSocket menghubungkan browser ke server PONLoka. Koneksi server ke perangkat memakai Telnet tanpa enkripsi. Gunakan jaringan manajemen terisolasi atau VPN.
+
+## Diagnostik modul optik
+
+Gunakan **Detail Port PON → Baca SFP** atau **Uplink → SFP & VLAN**. Konfirmasi pembacaan dan periksa waktu WIB pada hasilnya. Gunakan **Baca ulang** untuk menyegarkan uplink. Bind dan unbind tetap tersedia di bagian **Tagged VLAN**.
+
+Status link menunjukkan koneksi antarmuka. Status SFP mengikuti respons modul terhadap perintah baca CLI. Daya TX dan RX adalah pengukuran pada sisi OLT. Nilai RX pada modul PON bisa kosong meskipun ONU melaporkan RX. Tanda **—** berarti perangkat tidak memberikan nilai. Peringatan mengikuti ambang yang dilaporkan modul.

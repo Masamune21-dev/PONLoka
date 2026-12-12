@@ -147,6 +147,10 @@ const labels = computed<Record<string, string>>(() => ({
         "Kelola koneksi, provisioning dan aksi ONU",
         "Manage connections, provisioning and ONU actions",
     ),
+    "olt.terminal": t(
+        "Terminal CLI langsung (akses penuh)",
+        "Live CLI terminal (full access)",
+    ),
     "onu.label": t("Ubah label ONU", "Edit ONU labels"),
     "alarm.ack": t("Tandai alarm", "Acknowledge alarms"),
     "alarm.assign": t("Tugaskan alarm", "Assign alarms"),

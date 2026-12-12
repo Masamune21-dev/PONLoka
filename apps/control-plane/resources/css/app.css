@@ -1579,6 +1579,9 @@ body :is(form,section,article,dialog,main) [role="alert"] {
 .work-actions input{max-width:100%}
 .work-actions button[aria-pressed=true]{border-color:var(--accent);background:var(--soft);color:var(--accent)}
 .work-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:var(--card-gap);align-items:end}
+.work-grid.port-metrics{grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}
+@media(max-width:1250px){.work-grid.port-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:620px){.work-grid.port-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .work-grid label,.work-grid>div{display:grid;gap:6px;min-width:0;font-weight:600}
 .work-grid input,.work-grid select{width:100%;font-weight:400}
 .work-grid>div{align-self:stretch;background:var(--alt);padding:14px;border-radius:12px;align-content:start}

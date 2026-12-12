@@ -112,6 +112,23 @@ class OnuControlTest extends TestCase
             $this->get($oltUrl.'/unconfigured?register=1')->assertInertia(fn ($p) => $p->where('oltSection', 'unconfigured')->has('registration.used')->missing('connection.cli_secret'));
             $this->get($oltUrl.'/register?copy='.$binding->id)->assertInertia(fn ($p) => $p->where('registration.source.serial', $sn)->missing('connection.cli_secret'));
             $this->get($oltUrl.'/uplinks')->assertInertia(fn ($p) => $p->where('oltSection', 'uplinks')->has('connection.uplinks', 2)->where('connection.uplinks.0.name', 'xgei_1/19/2')->where('connection.uplinks.0.link', 'up')->where('connection.uplinks.0.speed', 10000)->where('connection.uplinks.1.link', 'down')->where('connection.uplinks.1.speed', null)->missing('connection.cli_secret'));
+            $ticketUrl = $oltUrl.'/terminal';
+            $this->postJson($ticketUrl, [])->assertUnprocessable();
+            $this->postJson($ticketUrl, ['confirm' => true])->assertOk()->assertJsonPath('same_origin', false);
+            $ticket = $this->postJson($ticketUrl, ['confirm' => true], ['X-PONLoka-WebSocket' => '1'])
+                ->assertOk()->assertJsonPath('same_origin', true)->json('ticket');
+            $terminal = app(\App\Application\Commands\OltTerminal::class);
+            $this->assertSame($device->id, $terminal->redeem($ticket, request()->getSchemeAndHttpHost())['olt']);
+            try {
+                $terminal->redeem($ticket, request()->getSchemeAndHttpHost());
+                $this->fail('Reused terminal ticket');
+            } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+                $this->assertSame(403, $e->getStatusCode());
+            }
+            $admin = ['site_id' => $site, 'user_id' => $user->id, 'ability' => 'users.manage'];
+            DB::table('site_grants')->where($admin)->delete();
+            $this->postJson($ticketUrl, ['confirm' => true])->assertForbidden();
+            DB::table('site_grants')->insert($admin);
             $free = $oltUrl.'/ports/'.$dest.'/free-indices';
             $this->getJson($free)->assertOk()->assertJsonCount(128, 'indices');
             $this->getJson($oltUrl.'/ports/'.Str::uuid().'/free-indices')->assertNotFound();
@@ -128,6 +145,8 @@ class OnuControlTest extends TestCase
                         'show running-config interface gpon-onu_1/1/1:5' => "interface gpon-onu_1/1/1:5\n name TEST\n tcont 1 name 1 profile GOLD\n!",
                         'show onu running config gpon-onu_1/1/1:5' => "pon-onu-mng gpon-onu_1/1/1:5\n service NET gemport 1 cos 0 vlan 99\n!",
                         'show gpon profile traffic' => in_array('profile traffic GOLD sir 128 pir 256', $sent) && ! in_array('no profile traffic GOLD', $sent) ? "Profile name: GOLD\n128 256 default default" : 'Total: 0',
+                        'show interface optical-module-info gpon-olt_1/1/2' => "Optical module information:gpon-olt_1/1/2\nTxPower : 4.5(dbm)",
+                        'show interface optical-module-info xgei_1/19/1' => "Optical module information:xgei_1/19/1\nRxPower : -7.25(dbm)",
                         'show interface port-status xgei_1/19/1' => 'xgei_1/19/1 hybrid 1 auto 10000 full off up up',
                         'show vlan port xgei_1/19/1' => 'TaggedVlan: 10-12,20'.(in_array('switchport vlan 77 tag', $sent) && ! in_array('no switchport vlan 77', $sent) ? ',77' : ''),
                         default => '',
@@ -161,6 +180,10 @@ class OnuControlTest extends TestCase
             $post = fn ($action, $fields) => $this->postJson($api, ['confirm' => true, 'request_id' => (string) Str::uuid(), 'action' => $action] + $fields);
             $this->travel(61)->seconds();
             $uplink = ['interface' => 'xgei_1/19/1', 'vlan' => 77];
+            $post('optics', ['port_id' => $dest, 'interface' => 'ignored'])->assertOk()->assertJsonPath('values.txpower', 4.5);
+            $post('optics', ['port_id' => Str::uuid()->toString()])->assertNotFound();
+            $post('uplink', $uplink)->assertOk()->assertJsonPath('optics.values.rxpower', -7.25)->assertJsonPath('vlans', [10, 11, 12, 20]);
+            $this->travel(61)->seconds();
             $post('bind', ['interface' => "xgei_1/19/1\nexit"] + $uplink)->assertUnprocessable();
             $post('bind', $uplink)->assertOk()->assertJsonPath('vlans', [10, 11, 12, 20, 77]);
             $post('unbind', $uplink)->assertOk()->assertJsonPath('vlans', [10, 11, 12, 20]);

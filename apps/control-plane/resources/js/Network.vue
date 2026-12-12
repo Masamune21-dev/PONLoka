@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import OltTerminal from "./OltTerminal.vue";
+import OpticalModule from "./OpticalModule.vue";
 import UserProfile from "./UserProfile.vue";
 import Management from "./Management.vue";
 import {
@@ -134,6 +136,7 @@ const p = defineProps<{
     causes: { code: number; label: string | null }[];
     summary: { total: number; stale: number; counts: Record<string, number> };
     olts: Olt[];
+    cli: { terminal: boolean } | null;
     connection: Connection | null;
     managedSites: Site[];
     inventoryChanges: {
@@ -175,6 +178,7 @@ usePoll(p.refreshSeconds * 1000, {
         "managedSites",
         "inventoryChanges",
         "connection",
+        "cli",
         "alarmCount",
         "history",
         "agents",
@@ -988,6 +992,13 @@ const ring = computed(() => {
                         <p v-if="description">{{ description }}</p>
                     </div>
                     <div class="heading-actions">
+                        <OltTerminal
+                            v-if="device && cli?.terminal"
+                            :key="devicePath"
+                            :url="devicePath"
+                            :name="device.name"
+                            :en="en"
+                        />
                         <button
                             v-if="detail"
                             type="button"
@@ -1126,7 +1137,7 @@ const ring = computed(() => {
                             ><UserPlus aria-hidden="true" />Register ONU</Link
                         >
                     </div>
-                    <div class="work-grid">
+                    <div class="work-grid port-metrics">
                         <div>
                             <small>Link</small
                             ><strong
@@ -1171,6 +1182,14 @@ const ring = computed(() => {
                             }}</strong>
                         </div>
                     </div>
+                    <OpticalModule
+                        :key="pon.id"
+                        :url="devicePath"
+                        :port="pon.id"
+                        :name="'gpon-olt_1/' + pon.slot + '/' + pon.port"
+                        :en="en"
+                        :enabled="!!cli"
+                    />
                     <div class="work-actions">
                         <Link :href="url({ status: 'online' })"
                             >{{ pon.online }} Online</Link

@@ -5,6 +5,7 @@ use App\Application\Commands\ControlOnu;
 use App\Application\Commands\InspectOnu;
 use App\Application\Commands\ManageInventory;
 use App\Application\Commands\OltConnection;
+use App\Application\Commands\OltTerminal;
 use App\Application\Commands\PollLedger;
 use App\Application\Commands\ProvisionOlt;
 use App\Application\Queries\Inventory;
@@ -82,6 +83,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/', ManageInventory::class)->whereUuid('tenant')->name('olt.create');
         Route::patch('/{olt}', ManageInventory::class)->whereUuid(['tenant', 'olt'])->name('olt.edit');
         Route::get('/{olt}/ports/{port}/free-indices', [ProvisionOlt::class, 'freeIndices'])->whereUuid(['tenant', 'olt', 'port']);
+        Route::post('/{olt}/terminal', OltTerminal::class)->whereUuid(['tenant', 'olt'])->middleware('throttle:5,1,terminal:')->name('olt.terminal');
         Route::post('/{olt}/provision', ProvisionOlt::class)->whereUuid(['tenant', 'olt'])->middleware('throttle:12,1,provision:');
         Route::post('/{olt}/service-profiles', CheckOltAccess::class)->whereUuid(['tenant', 'olt'])->name('olt.catalog');
         Route::post('/{olt}/access-check', CheckOltAccess::class)->whereUuid(['tenant', 'olt']);
@@ -164,6 +166,11 @@ Route::middleware('auth')->group(function () {
                 unset($connection->discovery,$connection->discovery_ok,$connection->discovery_read_at,$connection->catalog,$connection->catalog_at);
             }
         }
+        $cli = null;
+        if ($olt && $view === 'olts' && ($site = $managedSites->firstWhere('id', $olts->firstWhere('id', $olt)?->site_id))?->can_connect) {
+            $cli = DB::table('olt_access_profiles')->where(['olt_id' => $olt, 'cli_transport' => 'telnet'])->whereNotNull('cli_secret')->exists()
+                ? ['terminal' => OltTerminal::permitted($request->user()->id, $site->id)] : null;
+        }
         $ports = match (true) {
             in_array($section, ['profiles', 'uplinks']) => collect(),
             $device || in_array($section, ['unconfigured', 'register']) || $port !== null => $inventory->ports($olt),
@@ -226,7 +233,7 @@ Route::middleware('auth')->group(function () {
             'alarms' => $view === 'alarms' ? $inventory->incidents()->list() : [],
             'registration' => $registration,
             'copies' => $section === 'ports' && $olt && $managedSites->firstWhere('id', $olts->firstWhere('id', $olt)?->site_id)?->can_connect ? DB::table('olt_changes')->where(['olt_id' => $olt, 'action' => 'copy'])->whereIn('status', ['sent', 'staged', 'unknown'])->get(['target', 'status']) : [],
-            'connection' => $connection, 'oltSection' => $section === 'register' ? 'unconfigured' : $section,
+            'cli' => $cli, 'connection' => $connection, 'oltSection' => $section === 'register' ? 'unconfigured' : $section,
             'inventoryChanges' => $device ? $inventory->changes($olt) : [],
             'managedSites' => $managedSites,
             'actorId' => $request->user()->id,

@@ -4,6 +4,7 @@ namespace App\Application\Commands;
 
 use App\Infrastructure\Agent\ZteCatalog;
 use App\Infrastructure\Agent\ZtePlan;
+use App\Infrastructure\Agent\ZteOptics;
 use App\Infrastructure\Agent\ZteProvision;
 use DomainException;
 use Illuminate\Http\Request;
@@ -12,7 +13,7 @@ use Illuminate\Support\Facades\DB;
 
 final class ProvisionOlt
 {
-    private function device(string $tenant, string $olt, int $actor): object
+    public function device(string $tenant, string $olt, int $actor): object
     {
         $sites = ManageInventory::sites($tenant, $actor)->where('can_connect', true)->pluck('id');
         $d = DB::table('olts as o')->join('tenants as t', 't.id', '=', 'o.tenant_id')
@@ -69,7 +70,7 @@ final class ProvisionOlt
 
     public function __invoke(Request $request, string $tenant, string $olt, ZteProvision $cli)
     {
-        $data = $request->validate(['action' => 'required|in:uplinks,uplink,bind,unbind,add,remove,register,preview,copy', 'confirm' => 'accepted', 'request_id' => 'required|uuid']);
+        $data = $request->validate(['action' => 'required|in:optics,uplinks,uplink,bind,unbind,add,remove,register,preview,copy', 'confirm' => 'accepted', 'request_id' => 'required|uuid']);
         $actor = $request->user()->id;
         $action = $data['action'];
         $d = $this->device($tenant, $olt, $actor);
@@ -83,7 +84,7 @@ final class ProvisionOlt
         $port = '';
         $index = 0;
         $serial = '';
-        $readOnly = in_array($action, ['uplinks', 'uplink']);
+        $readOnly = in_array($action, ['uplinks', 'uplink', 'optics']);
         if (in_array($action, ['add', 'remove'])) {
             $lines = ZtePlan::profile($request->all(), $action === 'remove');
             $kind = $request->input('kind');
@@ -111,6 +112,10 @@ final class ProvisionOlt
                 }
                 $lines = ZtePlan::register($request->all(), $port, $index);
             }
+        } elseif ($action === 'optics') {
+            $idPort = $request->validate(['port_id' => 'required|uuid'])['port_id'];
+            $pon = DB::table('pon_ports')->where(['olt_id' => $olt, 'id' => $idPort])->firstOrFail();
+            $iface = "gpon-olt_1/$pon->slot/$pon->port";
         } elseif ($action !== 'uplinks') {
             $iface = $request->validate(['interface' => ['required', 'string', 'regex:~^(?:xgei|gei)_1/[1-9]\d{0,2}/[1-9]\d{0,2}$~D']])['interface'];
             if (! $readOnly) {
@@ -141,13 +146,16 @@ final class ProvisionOlt
                 $logged = true;
             }
             $result = $cli->sessionFor($d, function ($send) use ($kind, $name, &$synced, $tenant, $olt, $actor, $action, $iface, $vlan, $source, $port, $index, $serial, $lines, $d, &$writing) {
+                if ($action === 'optics') {
+                    return ZteOptics::read($iface, $send);
+                }
                 if ($action === 'uplinks') {
                     return ['items' => array_values(ZteProvision::uplinks($send('show interface port-status')))];
                 }
                 if ($iface) {
                     $current = ZteProvision::uplink($iface, $send);
                     if ($action === 'uplink') {
-                        return $current;
+                        return $current + ['optics' => ZteOptics::read($iface, $send)];
                     }
                     if (! is_numeric($current['native']) || (int) $current['native'] === $vlan || in_array($vlan, $current['vlans'], true) !== ($action === 'unbind')) {
                         throw new DomainException('vlan');

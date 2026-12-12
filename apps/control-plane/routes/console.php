@@ -192,3 +192,15 @@ Artisan::command('nms:allow {site} {ip} {--port=} {--protocol=snmp} {--remove}',
 Artisan::command('nms:telegram', function () {
     app(TelegramAlerts::class)->dispatch();
 })->everyMinute()->withoutOverlapping(5);
+
+Artisan::command('nms:terminal-bridge', function () {
+    try {
+        $input = json_decode(fgets(STDIN, 1024), true, 3, JSON_THROW_ON_ERROR);
+        $terminal = app(\App\Application\Commands\OltTerminal::class);
+        $terminal->bridge($terminal->redeem($input['ticket'], $input['origin']));
+
+        return 0;
+    } catch (Throwable $e) {
+        return $e instanceof \DomainException ? 2 : 1;
+    }
+})->purpose('Serve one authorized terminal stream for the local WebSocket gateway');
