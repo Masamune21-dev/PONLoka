@@ -1,0 +1,31 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"testing"
+)
+
+func TestExportRX(t *testing.T) {
+	f, err := os.Create("reference.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for i := -80001; i <= 65536; i++ {
+		v, ok := convertOnuRXPowerToDBM(i)
+		if ok {
+			fmt.Fprintf(f, "%.3f\n", v)
+		} else {
+			fmt.Fprintln(f, "NA")
+		}
+	}
+}
+
+var result float64
+
+func BenchmarkRX(b *testing.B) {
+	for i := 0; i < b.N; i++ {
+		result, _ = convertOnuRXPowerToDBM(i%145538 - 80001)
+	}
+}

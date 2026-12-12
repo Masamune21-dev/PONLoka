@@ -1,0 +1,17 @@
+/engine/target/
+*.local
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.sqlite*
+*.sql
+*.dump
+*.bak
+*.tgz
+*.zip
+/docs/kv-*.png
+/docs/progres.md
+/docs/perbandingan-olt.md
+/docs/legacy-v1.md

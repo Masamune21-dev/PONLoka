@@ -1,0 +1,130 @@
+[
+  {
+    "model": "C300",
+    "serial": "ZTEG00000001",
+    "prefix": 268501248,
+    "index": 1,
+    "phase": 3,
+    "rx": 4300
+  },
+  {
+    "model": "C300",
+    "serial": "ZTEG00000002",
+    "prefix": 268501248,
+    "index": 2,
+    "phase": 1,
+    "rx": 65535
+  },
+  {
+    "model": "C300",
+    "serial": "ZTEG00000003",
+    "prefix": 268501248,
+    "index": 3,
+    "phase": 3,
+    "rx": -20190
+  },
+  {
+    "model": "C300",
+    "serial": "ZTEG00000004",
+    "prefix": 268501248,
+    "index": 4,
+    "phase": 4,
+    "rx": 0
+  },
+  {
+    "model": "C300",
+    "serial": "ZTEG00000005",
+    "prefix": 268501504,
+    "index": 1,
+    "phase": 3,
+    "rx": 3550
+  },
+  {
+    "model": "C300",
+    "serial": "ZTEG00000006",
+    "prefix": 268501504,
+    "index": 2,
+    "phase": 3,
+    "rx": -219
+  },
+  {
+    "model": "C300",
+    "serial": "ZTEG00000007",
+    "prefix": 268501504,
+    "index": 3,
+    "phase": 6,
+    "rx": -32768
+  },
+  {
+    "model": "C300",
+    "serial": "ZTEG00000008",
+    "prefix": 268501504,
+    "index": 4,
+    "phase": 3,
+    "rx": 64032
+  },
+  {
+    "model": "C320",
+    "serial": "ZTEG00000009",
+    "prefix": 268566784,
+    "index": 1,
+    "phase": 3,
+    "rx": 4150
+  },
+  {
+    "model": "C320",
+    "serial": "ZTEG00000010",
+    "prefix": 268566784,
+    "index": 2,
+    "phase": 3,
+    "rx": 5200
+  },
+  {
+    "model": "C320",
+    "serial": "ZTEG00000011",
+    "prefix": 268566784,
+    "index": 3,
+    "phase": 3,
+    "rx": 2770
+  },
+  {
+    "model": "C320",
+    "serial": "ZTEG00000012",
+    "prefix": 268566784,
+    "index": 4,
+    "phase": 1,
+    "rx": 65535
+  },
+  {
+    "model": "C320",
+    "serial": "ZTEG00000013",
+    "prefix": 268567040,
+    "index": 1,
+    "phase": 3,
+    "rx": 3650
+  },
+  {
+    "model": "C320",
+    "serial": "ZTEG00000014",
+    "prefix": 268567040,
+    "index": 2,
+    "phase": 3,
+    "rx": 4660
+  },
+  {
+    "model": "C320",
+    "serial": "ZTEG00000015",
+    "prefix": 268567040,
+    "index": 3,
+    "phase": 9,
+    "rx": 0
+  },
+  {
+    "model": "C320",
+    "serial": "ZTEG00000016",
+    "prefix": 268567040,
+    "index": 4,
+    "phase": 3,
+    "rx": 2100
+  }
+]
