@@ -77,3 +77,12 @@ Buka halaman OLT, pilih **CLI**, periksa nama perangkat lalu klik **Hubungkan**.
 Gunakan **Detail Port PON → Baca SFP** atau **Uplink → SFP & VLAN**. Konfirmasi pembacaan dan periksa waktu WIB pada hasilnya. Gunakan **Baca ulang** untuk menyegarkan uplink. Bind dan unbind tetap tersedia di bagian **Tagged VLAN**.
 
 Status link menunjukkan koneksi antarmuka. Status SFP mengikuti respons modul terhadap perintah baca CLI. Daya TX dan RX adalah pengukuran pada sisi OLT. Nilai RX pada modul PON bisa kosong meskipun ONU melaporkan RX. Tanda **—** berarti perangkat tidak memberikan nilai. Peringatan mengikuti ambang yang dilaporkan modul.
+
+## Mematikan polling SNMP
+
+- **Semua OLT** — buka **Polling** atau **Pengaturan**, pilih **Matikan polling**, lalu konfirmasi. Tindakan ini memerlukan izin pengaturan seluruh lokasi dan berlaku untuk jaringan yang sedang dibuka.
+- **Satu OLT** — buka **Detail OLT → Pemantauan → Matikan polling**. Gunakan akun yang dapat mengelola inventaris dan koneksi di lokasi perangkat.
+
+Antrean dibatalkan. Pembacaan yang sudah dikirim ke perangkat dapat selesai, tetapi hasilnya diabaikan. Data terakhir dan histori tetap tersedia. Alarm LOS baru dan pemulihan tidak dapat dideteksi selama polling mati. Pemuatan ulang halaman hanya membaca data tersimpan.
+
+Pilih **Aktifkan polling** untuk melanjutkan pada siklus berikutnya. Pengaktifan seluruh jaringan mempertahankan pilihan nonaktif per OLT.

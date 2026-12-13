@@ -2,6 +2,7 @@
 import { formatWib } from "./time";
 import { computed, ref } from "vue";
 import {
+    PauseCircle,
     CheckCircle2,
     Clock3,
     CircleAlert,
@@ -27,6 +28,7 @@ const labels = computed(() => ({
     leased: p.en ? "Running" : "Berjalan",
     succeeded: p.en ? "Succeeded" : "Berhasil",
     partial: p.en ? "Partial" : "Sebagian",
+    paused: p.en ? "Cancelled" : "Dibatalkan",
     failed: p.en ? "Failed" : "Gagal",
 }));
 const icons = {
@@ -34,6 +36,7 @@ const icons = {
     leased: LoaderCircle,
     succeeded: CheckCircle2,
     partial: CircleAlert,
+    paused: PauseCircle,
     failed: CircleAlert,
 };
 const options = computed(() => [
@@ -43,7 +46,12 @@ const options = computed(() => [
     ]),
 ]);
 const scopedJobs = computed(() =>
-    filter.value ? p.jobs.filter((j) => j.olt === filter.value) : p.jobs,
+    (filter.value ? p.jobs.filter((j) => j.olt === filter.value) : p.jobs).map(
+        (job) =>
+            job.error_code === "PAUSED"
+                ? { ...job, state: "paused" as const }
+                : job,
+    ),
 );
 const statuses = computed(() => [
     { key: "", label: p.en ? "All" : "Semua", count: scopedJobs.value.length },
@@ -66,9 +74,7 @@ const stamp = (s: string) => formatWib(s, p.en, "compact");
             <div>
                 <h2>{{ en ? "Status checks" : "Pemeriksaan status" }}</h2>
                 <small>{{
-                    en
-                        ? "Last 50 jobs · WIB · Updated every 30 seconds"
-                        : "50 pekerjaan terakhir · WIB · Diperbarui tiap 30 detik"
+                    en ? "Last 50 jobs · WIB" : "50 pekerjaan terakhir · WIB"
                 }}</small>
             </div>
         </div>
@@ -153,7 +159,7 @@ const stamp = (s: string) => formatWib(s, p.en, "compact");
                 </dd>
                 <dt>{{ en ? "Attempts" : "Percobaan" }}</dt>
                 <dd>{{ job.attempts }}</dd>
-                <template v-if="job.error_code"
+                <template v-if="job.error_code && job.state !== 'paused'"
                     ><dt>{{ en ? "Error code" : "Kode kesalahan" }}</dt>
                     <dd class="bad">{{ job.error_code }}</dd></template
                 >

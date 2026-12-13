@@ -76,7 +76,7 @@ final class OltConnection
         }
         DB::table('olt_connections')->updateOrInsert(['olt_id' => $device->id], $values);
         DB::table('olts')->where('id', $device->id)->update(['inventory_only' => false]);
-        if (! $existing || (! $existing->paused && isset($values['secret']))) {
+        if ((! $existing || (! $existing->paused && isset($values['secret']))) && DB::table('tenants')->where('id', $device->tenant_id)->value('polling_enabled')) {
             self::queue($device);
         }
     }

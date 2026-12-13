@@ -76,6 +76,26 @@ Route::middleware('auth')->group(function () {
         return back(303);
     })->whereUuid(['tenant', 'id'])->middleware('throttle:30,1');
 
+    Route::post('/t/{tenant}/polling', function (Request $request, string $tenant) {
+        $action = $request->validate(['action' => 'required|in:pause,resume'])['action'];
+        DB::transaction(function () use ($request, $tenant, $action) {
+            $network = DB::table('tenants')->where('id', $tenant)->where('simulation', false)->lockForUpdate()->firstOrFail();
+            abort_unless(in_array('settings', Management::access($request, $tenant), true), 403);
+            $enabled = $action === 'resume';
+            if ((bool) $network->polling_enabled === $enabled) {
+                return;
+            }
+            DB::table('tenants')->where('id', $tenant)->update(['polling_enabled' => $enabled]);
+            if (! $enabled) {
+                $olts = DB::table('olts')->where('tenant_id', $tenant)->select('id');
+                DB::table('poll_jobs')->whereIn('olt_id', $olts)->whereIn('state', ['queued', 'leased'])
+                    ->update(['state' => 'failed', 'finished_at' => now(), 'error_code' => 'PAUSED']);
+            }
+        }, 3);
+
+        return back(303);
+    })->whereUuid('tenant')->middleware('throttle:10,1')->name('polling');
+
     Route::post('/t/{tenant}/olts/{olt}/registration-preview', [ProvisionOlt::class, 'previewRegistration'])
         ->whereUuid(['tenant', 'olt'])->middleware('throttle:60,1,registration-preview:');
 
@@ -90,10 +110,14 @@ Route::middleware('auth')->group(function () {
         Route::post('/{olt}/poll', function (Request $request, string $tenant, string $olt) {
             $action = $request->validate(['action' => 'required|in:pause,resume,refresh'])['action'];
             DB::transaction(function () use ($request, $tenant, $olt, $action) {
+                $enabled = DB::table('tenants')->where('id', $tenant)->lockForUpdate()->value('polling_enabled');
                 $sites = ManageInventory::sites($tenant, $request->user()->id)->where('can_connect', true)->pluck('id');
                 $device = DB::table('olts')->where('tenant_id', $tenant)->whereIn('site_id', $sites)->where('id', $olt)->lockForUpdate()->firstOrFail();
                 $query = DB::table('olt_connections')->where('olt_id', $olt);
                 $conn = $query->firstOrFail();
+                if (! $enabled) {
+                    throw ValidationException::withMessages(['action' => 'Polling jaringan dinonaktifkan.']);
+                }
                 if ($action === 'pause') {
                     $query->update(['paused' => true]);
                     DB::table('poll_jobs')->where('olt_id', $olt)->whereIn('state', ['queued', 'leased'])->update(['state' => 'failed', 'finished_at' => now(), 'error_code' => 'PAUSED']);

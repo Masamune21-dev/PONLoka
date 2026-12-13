@@ -77,7 +77,7 @@ class Reports
             $rows = $query->cursor()->map(fn ($r) => match ($kind) {
                 'onus' => [$r->olt, "$r->slot/$r->port/$r->onu_index", $r->serial, $r->name ?? '—', $r->oper, $r->rx_dbm ?? '—', $stamp($r->observed_at)],
                 'alarms' => [$r->olt, $r->serial, $r->state, $stamp($r->opened_at), $stamp($r->resolved_at), "$r->slot/$r->port/$r->onu_index"],
-                'polling' => [$r->olt, $r->model, $r->state, $r->error_code ?? '—', $stamp($r->queued_at), $stamp($r->finished_at)]
+                'polling' => [$r->olt, $r->model, $r->error_code === 'PAUSED' ? 'cancelled' : $r->state, $r->error_code ?? '—', $stamp($r->queued_at), $stamp($r->finished_at)]
             });
         }
         if ($format === 'preview') {

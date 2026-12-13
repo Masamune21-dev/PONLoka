@@ -43,6 +43,7 @@ const p = defineProps<{
     url: string;
     en: boolean;
     editable: boolean;
+    pollingEnabled: boolean;
 }>();
 const t = (id: string, en: string) => (p.en ? en : id);
 const busy = ref(false);
@@ -51,14 +52,14 @@ async function send(action: string) {
     if (
         action === "pause" &&
         !(await confirmAction(
-            t("Jeda pemantauan?", "Pause monitoring?"),
+            t("Matikan polling OLT ini?", "Turn off polling for this OLT?"),
             t(
                 "Polling otomatis dan pembaruan status ONU akan berhenti untuk ",
                 "Automatic polling and ONU updates will stop for ",
             ) +
                 (p.connection.sys_name || p.connection.ip) +
                 ".",
-            t("Jeda", "Pause"),
+            t("Matikan polling", "Turn off polling"),
             p.en,
         ))
     )
@@ -190,6 +191,8 @@ async function verify() {
 }
 const status = computed(() => {
     const c = p.connection;
+    if (!p.pollingEnabled)
+        return t("Polling jaringan nonaktif", "Network polling off");
     if (c.paused) return t("Pemantauan dijeda", "Monitoring paused");
     if (c.pending)
         return t("Menunggu hasil pembacaan SNMP…", "Waiting for SNMP results…");
@@ -240,6 +243,7 @@ const status = computed(() => {
                 role="status"
                 :class="{
                     bad:
+                        pollingEnabled &&
                         connection.error &&
                         !connection.pending &&
                         !connection.paused,
@@ -268,15 +272,15 @@ const status = computed(() => {
                 </p>
             </details>
         </div>
-        <div v-if="editable && connection.ip" class="actions">
+        <div v-if="pollingEnabled && editable && connection.ip" class="actions">
             <button
                 :disabled="busy"
                 @click="send(connection.paused ? 'resume' : 'pause')"
             >
                 {{
                     connection.paused
-                        ? t("Lanjutkan", "Resume")
-                        : t("Jeda", "Pause")
+                        ? t("Aktifkan polling", "Turn on polling")
+                        : t("Matikan polling", "Turn off polling")
                 }}
             </button>
             <button

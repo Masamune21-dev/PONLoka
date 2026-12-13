@@ -11,7 +11,7 @@ const bins = computed(() => {
         { ok: number; partial: number; fail: number }
     >();
     for (const job of p.jobs) {
-        if (!job.finished_at) continue;
+        if (!job.finished_at || job.error_code === "PAUSED") continue;
         const at = Math.floor(Date.parse(job.finished_at) / 120000) * 120000;
         const bucket = groups.get(at) ?? { ok: 0, partial: 0, fail: 0 };
         if (job.state === "succeeded") bucket.ok++;

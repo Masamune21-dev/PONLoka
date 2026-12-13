@@ -13,16 +13,20 @@ final class PollOlt
 
     public function run(): void
     {
-        $ids = DB::table('olt_connections as c')->join('olts as o', 'o.id', '=', 'c.olt_id')->join('tenants as t', 't.id', '=', 'o.tenant_id')->where('t.simulation', false)->where('o.vendor', 'ZTE')->whereIn('o.model', ['C300', 'C320'])->where('c.paused', false)->orderBy('c.last_attempt_at')->pluck('o.id');
-        foreach ($ids as $id) {
-            $this->poll($id);
+        $ids = DB::table('olt_connections as c')->join('olts as o', 'o.id', '=', 'c.olt_id')->join('tenants as t', 't.id', '=', 'o.tenant_id')->where('t.simulation', false)->where('t.polling_enabled', true)->where('o.vendor', 'ZTE')->whereIn('o.model', ['C300', 'C320'])->where('c.paused', false)->orderBy('c.last_attempt_at')->pluck('o.tenant_id', 'o.id');
+        foreach ($ids as $id => $tenant) {
+            $this->poll($id, $tenant);
         }
     }
 
-    private function poll(string $id): void
+    private function poll(string $id, string $tenant): void
     {
-        $claim = DB::transaction(function () use ($id) {
-            $device = DB::table('olts')->where('id', $id)->lockForUpdate()->firstOrFail();
+        $claim = DB::transaction(function () use ($id, $tenant) {
+            // Serialize claiming work with the network switch, without holding a lock during SNMP.
+            if (! DB::table('tenants')->where('id', $tenant)->lockForUpdate()->value('polling_enabled')) {
+                return null;
+            }
+            $device = DB::table('olts')->where('tenant_id', $tenant)->where('id', $id)->lockForUpdate()->firstOrFail();
             $connection = DB::table('olt_connections')->where('olt_id', $id)->first();
             if (! $connection || $connection->paused || $device->inventory_only || $device->vendor !== 'ZTE' || ! in_array($device->model, ['C300', 'C320'], true)) {
                 return null;

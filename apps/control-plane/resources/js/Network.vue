@@ -40,6 +40,7 @@ import OnuHistory, { type HistoryData } from "./OnuHistory.vue";
 import { computed, ref, onUnmounted, watch } from "vue";
 import LabAgents, { type LabAgent } from "./LabAgents.vue";
 import Brand from "./Brand.vue";
+import PollSwitch from "./PollSwitch.vue";
 import PollHistory, { type PollJob } from "./PollHistory.vue";
 import { Head, Link, router, usePoll } from "@inertiajs/vue3";
 import {
@@ -128,7 +129,12 @@ type Olt = DeviceRecord & {
     last_success_at: string | null;
 };
 const p = defineProps<{
-    tenant: { name: string; id: string; simulation: boolean };
+    tenant: {
+        name: string;
+        id: string;
+        simulation: boolean;
+        polling_enabled: boolean;
+    };
     view: string;
     access: string[];
     refreshSeconds: number;
@@ -173,6 +179,7 @@ const p = defineProps<{
 }>();
 usePoll(p.refreshSeconds * 1000, {
     only: [
+        "tenant",
         "alarms",
         "ports",
         "managedSites",
@@ -761,6 +768,7 @@ const ring = computed(() => {
             :root="root"
             :sites="managedSites"
             :live="!tenant.simulation"
+            :polling-enabled="!!tenant.polling_enabled"
             :connection="connection"
             :en="en"
         />
@@ -1032,6 +1040,31 @@ const ring = computed(() => {
                         </button>
                     </div>
                 </div>
+                <PollSwitch
+                    v-if="
+                        !tenant.simulation &&
+                        ['operations', 'settings'].includes(view)
+                    "
+                    :enabled="!!tenant.polling_enabled"
+                    :root="root"
+                    :editable="access.includes('settings')"
+                    :en="en"
+                />
+                <Link
+                    v-else-if="
+                        !tenant.simulation &&
+                        !tenant.polling_enabled &&
+                        ['olts', 'onus', 'alarms', 'overview'].includes(view)
+                    "
+                    :href="root + '/operations'"
+                    class="back warn"
+                    ><Activity />{{
+                        t(
+                            "Polling jaringan nonaktif · Data terakhir",
+                            "Network polling off · Last known data",
+                        )
+                    }}</Link
+                >
                 <div
                     v-if="device"
                     role="navigation"
@@ -1321,6 +1354,7 @@ const ring = computed(() => {
                         :now="now"
                     />
                     <OltStatus
+                        :polling-enabled="!!tenant.polling_enabled"
                         v-if="connection && device"
                         :connection="connection"
                         :en="en"

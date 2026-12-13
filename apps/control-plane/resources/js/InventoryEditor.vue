@@ -23,6 +23,7 @@ export type Site = { id: string; name: string; can_connect: boolean };
 const p = defineProps<{
     sites: Site[];
     live: boolean;
+    pollingEnabled: boolean;
     connection: Connection | null;
     en: boolean;
     root: string;
@@ -240,7 +241,15 @@ const message = computed(() => {
                     <X />
                 </button>
             </div>
-            <p v-if="connected">
+            <p v-if="connected && !pollingEnabled">
+                {{
+                    t(
+                        "Koneksi akan disimpan. Pengujian menunggu polling jaringan diaktifkan.",
+                        "Connection will be saved. Testing waits until network polling resumes.",
+                    )
+                }}
+            </p>
+            <p v-else-if="connected">
                 {{
                     t(
                         "Uji koneksi hanya membaca PON dan ONU melalui SNMP.",
@@ -640,7 +649,7 @@ const message = computed(() => {
                     {{
                         form.processing
                             ? t("Menyimpan…", "Saving…")
-                            : connected && !connection
+                            : pollingEnabled && connected && !connection
                               ? t("Simpan & uji SNMP", "Save & test SNMP")
                               : t("Simpan", "Save")
                     }}
