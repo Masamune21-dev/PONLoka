@@ -56,29 +56,14 @@ final class ImportOlt
         $active = DB::table('bindings as b')->join('onus as n', 'n.id', '=', 'b.onu_id')
             ->where('b.olt_id', $device->id)->whereNull('b.ended_at')->select('b.*', 'n.serial', 'n.version', 'n.label_revision')->lockForUpdate()->get()->keyBy('serial');
         $reply['onus'] = ReconcileOnu::copies($device->id, $active, $ports, $reply['onus']);
-        // Never choose a winner by walk order. Quarantine every occurrence of an ambiguous new serial.
         $frequencies = array_count_values(array_map(static fn ($onu) => strtoupper(trim($onu['serial_number'] ?? '')), $reply['onus']));
-        $conflicts = [];
+        [$observations, $conflicts] = OnuDuplicates::select($reply['onus'], $active, $ports);
         $rows = [];
-        $addresses = [];
-        foreach ($reply['onus'] as $onu) {
+        foreach ($observations as $onu) {
             $serial = strtoupper(trim($onu['serial_number'] ?? ''));
             $slot = (int) $onu['slot'];
             $port = (int) $onu['port'];
             $index = (int) $onu['onu_id'];
-            $address = "$slot/$port/$index";
-            if (! preg_match('/^[A-Z0-9]{12,16}$/D', $serial) || isset($rows[$serial]) || isset($addresses[$address]) || ! isset($ports["$slot/$port"]) || $index < 1 || $index > 32767) {
-                throw new DomainException('IDENTITY_CONFLICT');
-            }
-            $addresses[$address] = true;
-            if ($frequencies[$serial] > 1) {
-                if ($active->has($serial) || DB::table('bindings')->where(['olt_id' => $device->id, 'slot' => $slot, 'port' => $port, 'onu_index' => $index])->whereNull('ended_at')->exists()) {
-                    throw new DomainException('IDENTITY_CONFLICT');
-                }
-                $conflicts[$serial][] = $address;
-
-                continue;
-            }
             $oper = match (strtolower($onu['phase_state'] ?? '')) {
                 'working' => 'online','los' => 'los','dyinggasp' => 'dying_gasp','offline' => 'offline','unknown','' => 'unknown',default => 'other'
             };
@@ -118,16 +103,13 @@ final class ImportOlt
                 DB::table('bindings')->insert(['id' => Str::uuid(), 'tenant_id' => $tenant, 'onu_id' => $id, 'olt_id' => $device->id, 'slot' => $slot, 'port' => $port, 'onu_index' => $index, 'revision' => $revision, 'started_at' => now()]);
             }
         }
-        if ($conflicts && ! $rows) {
-            throw new DomainException('IDENTITY_CONFLICT');
-        }
         $bindings = DB::table('bindings as b')->join('onus as n', 'n.id', '=', 'b.onu_id')->join('olts as o', 'o.id', '=', 'b.olt_id')
             ->where('b.olt_id', $device->id)->whereNull('b.ended_at')->select('b.*', 'n.serial', 'n.version', 'o.model')->get()->keyBy('serial');
         foreach (array_chunk($rows, 100) as $batch) {
             (new SaveObservations)->save($bindings, $batch);
         }
         ReconcileOnu::reconcile($device, $active, $frequencies, $ports);
-        if (array_diff($active->keys()->all(), array_keys($rows))) {
+        if (array_diff($active->keys()->all(), array_keys($frequencies))) {
             throw new DomainException('INCOMPLETE_READ');
         }
         $hardware = $measurements->discovery($connection->discovery ?? null, $ports, $frequencies);

@@ -58,7 +58,8 @@ NMS menyimpan nama dan parameter hasil penguraian beserta waktu pembacaan. Respo
 - **Profil Layanan** memiliki formulir sesuai jenis profil. Traffic memakai SIR dan PIR dalam kbps. NMS membaca jenis terkait sebelum dan sesudah penambahan atau penghapusan. Pastikan profil yang akan dihapus tidak digunakan. Baca profil untuk menyegarkan kategori lainnya.
 - **ONU Unconfigured → Register ONU** membuka formulir dalam tab yang sama. Registrasi juga bisa dimulai dari kandidat baru atau detail port. Mode Simple menyediakan satu layanan. Mode Lanjutan menyediakan satu sampai delapan layanan dengan T-CONT, GEM, pemetaan VLAN dan batas Traffic. WAN tersedia untuk layanan pertama. Pratinjau CLI hanya menyusun perintah di server dan menyamarkan sandi PPPoE. Telnet memerlukan jaringan manajemen tepercaya.
 - **Aksi ONU → Salin ONU ke port lain** menyalin konfigurasi dalam OLT yang sama. Periksa port dan ID kosong. Konfigurasi sumber dibaca melalui CLI. Format tak dikenal dan kata sandi tersamarkan dapat membatalkan salinan. NMS tidak menghapus sumber. Periksa hasil di perangkat sebelum melepas sumber.
-- Selama dua alamat yang sesuai tercatat, polling menyimpan satu penempatan aktif di asal. Status salinan tampil di detail PON tujuan. Jika polling lengkap melihat kedua port dan hanya menemukan seri di tujuan, NMS menutup penempatan lama dan membuka revisi berikutnya pada identitas yang sama. Duplikat di luar pasangan itu tetap menjalani pemeriksaan konflik.
+- **Seri ONU ganda** muncul sebagai peringatan di **Polling** dan **Detail OLT**. Cocokkan nomor seri, alamat slot/PON/ONU dan status setiap posisi. Label **Dipantau** menunjukkan sumber data terbaru. Alamat duplikat tetap dianggap terpakai saat registrasi.
+- Jika hanya satu posisi online di PON berbeda dan posisi lainnya jelas offline, polling mengikuti posisi online. Riwayat tetap terhubung ke ONU yang sama. Saat semua posisi offline, PONLoka mempertahankan posisi yang sudah dikenal. Jika posisi ambigu, termasuk dua posisi online atau seri ganda di PON yang sama, polling melewati seri tersebut dan tetap memperbarui ONU lain. Peringatan hilang saat hasil polling valid berikutnya tidak lagi memuat duplikat. Tidak ada konfigurasi OLT yang dihapus otomatis.
 
 Perubahan memerlukan izin pengelola inventaris dan koneksi, profil Telnet yang diizinkan, serta konfirmasi. Tabel `olt_changes` mencatat operator, waktu, tujuan dan hasil. Perintah mengubah konfigurasi berjalan. NMS tidak menjalankan penyimpanan global atau rollback CLI otomatis. Jika respons tidak pasti, periksa perangkat sebelum mengulang karena sebagian perintah mungkin sudah diterapkan. Pengujian perubahan dilakukan pada simulator lokal.
 
@@ -80,9 +81,28 @@ Status link menunjukkan koneksi antarmuka. Status SFP mengikuti respons modul te
 
 ## Mematikan polling SNMP
 
-- **Semua OLT** — buka **Polling** atau **Pengaturan**, pilih **Matikan polling**, lalu konfirmasi. Tindakan ini memerlukan izin pengaturan seluruh lokasi dan berlaku untuk jaringan yang sedang dibuka.
+- **Semua OLT** — buka **Polling** atau **Pengaturan → Polling**, pilih **Matikan polling**, lalu konfirmasi. Tindakan ini memerlukan izin pengaturan seluruh lokasi dan berlaku untuk jaringan yang sedang dibuka.
 - **Satu OLT** — buka **Polling → Polling per OLT** dan ubah sakelar di baris perangkat. Kontrol yang sama tersedia di **Detail OLT → Pemantauan**. Saat polling jaringan nonaktif, pilihan per OLT disimpan dan berlaku setelah jaringan diaktifkan kembali. Gunakan akun yang dapat mengelola inventaris dan koneksi di lokasi perangkat.
 
 Antrean dibatalkan. Pembacaan yang sudah dikirim ke perangkat dapat selesai, tetapi hasilnya diabaikan. Data terakhir dan histori tetap tersedia. Alarm LOS baru dan pemulihan tidak dapat dideteksi selama polling mati. Pemuatan ulang halaman hanya membaca data tersimpan.
 
 Pilih **Aktifkan polling** untuk melanjutkan pada siklus berikutnya. Pengaktifan seluruh jaringan mempertahankan pilihan nonaktif per OLT.
+
+
+## Pengaturan pemantauan
+
+- **Redaman ONU** berlaku untuk seluruh jaringan. Batas awal dalam dBm adalah −28, −25, −10 dan −8. Nilai di antara −25 dan −10 berwarna hijau. Nilai ≤ −28 atau ≥ −8 berwarna merah. Sisanya berwarna kuning. Perubahan warna tidak memicu LOS.
+- **Polling** memungkinkan pengelola koneksi memilih interval 1, 2, 3 atau 5 menit per OLT. Nilai awal 1 menit. Data dianggap terlambat setelah dua interval. Konfirmasi LOS dan pemulihan tetap dihitung dalam jumlah pengamatan berurutan. Cakupan grafik menggunakan interval saat ini, termasuk untuk rentang sebelum perubahan.
+- **Telegram** menyediakan tombol **Kirim pesan tes**. Simpan token dan ID chat terlebih dahulu. Tes tetap bisa dikirim saat notifikasi otomatis mati. Batasnya tiga permintaan per menit.
+- **Sistem** menampilkan akses basis data, pembaca SNMP, waktu terakhir penjadwal berjalan dan port TCP terminal lokal. Pemeriksaan port tidak menguji login ke OLT. Tunggu hingga dua menit setelah penjadwal dijalankan pertama kali.
+
+## Backup konfigurasi OLT
+
+Backup otomatis awalnya nonaktif. Gunakan akun dengan hak pengaturan seluruh lokasi, pengelolaan inventaris, koneksi dan terminal di lokasi OLT. Pastikan polling OLT sudah berhasil dan akses Telnet diizinkan.
+
+1. Buka **Pengaturan → Backup**, pilih OLT dan pilih **Setiap hari**.
+2. Tentukan jam WIB dan jumlah salinan yang disimpan (1–30). Nilai awal di formulir adalah pukul 02.00 dan 7 salinan.
+3. Simpan dan konfirmasi. Penjadwal menjalankan `nms:backups` setiap menit. Jika jam pilihan sudah lewat, backup dapat berjalan pada menit berikutnya. Saat terminal sedang dipakai, penjadwal menunggu siklus berikutnya. Jika pembacaan gagal, percobaan berikutnya berlangsung esok hari.
+4. Periksa hasil di tab yang sama. **Unduh** menghasilkan berkas konfigurasi teks yang dapat memuat kredensial. Simpan berkas di tempat aman.
+
+PONLoka membaca `show running-config` dan menyimpan hasil terenkripsi di basis data menggunakan kunci OLT. Jaga salinan kunci secara terpisah. Batas waktu baca 120 detik dan ukuran sekitar 16 MiB. Salinan lama dipangkas setelah backup baru berhasil. Menonaktifkan jadwal mempertahankan salinan yang telah dibuat.

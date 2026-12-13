@@ -95,7 +95,7 @@ const slots = computed(() => {
     flex-wrap: wrap;
 }
 .slots p {
-    padding: 0 18px 14px;
+    padding: 0 var(--inset) 14px;
     font-size: 13px;
 }
 .slots p span {
@@ -106,7 +106,7 @@ const slots = computed(() => {
     display: grid;
     grid-template-columns: 66px minmax(0, 1fr);
     gap: 12px;
-    padding: 16px 18px;
+    padding: 16px var(--inset);
     border-top: 1px solid var(--border);
 }
 .slot > div {

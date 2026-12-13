@@ -15,7 +15,7 @@ final class DetectLos
         $checks = DB::table('los_checks')->whereIn('binding_id', $ids)->get()->keyBy('binding_id');
         $active = DB::table('los_alarms')->whereIn('binding_id', $ids)->whereNull('resolved_at')->lockForUpdate()->get()->keyBy('binding_id');
         $next = [];
-        $settings = DB::table('bindings as b')->join('olts as o', 'o.id', '=', 'b.olt_id')->join('nms_settings as s', 's.tenant_id', '=', 'o.tenant_id')->whereIn('b.id', $ids)->get(['b.id', 's.tenant_id', 's.confirmations', 's.recovery', 's.telegram'])->keyBy('id');
+        $settings = DB::table('bindings as b')->join('olts as o', 'o.id', '=', 'b.olt_id')->leftJoin('nms_settings as s', 's.tenant_id', '=', 'o.tenant_id')->whereIn('b.id', $ids)->get(['b.id', 'o.poll_minutes', 'o.tenant_id', 's.confirmations', 's.recovery', 's.telegram'])->keyBy('id');
         $default = max(2, (int) config('monitoring.los_confirmations', 2));
         foreach ($states as $id => $status) {
             $pref = $settings->get($id);
@@ -25,7 +25,7 @@ final class DetectLos
             $direction = match ($status) {
                 'los' => 1,'online' => -1,default => 0
             };
-            $continued = $check && $check->streak * $direction > 0 && $time - $check->checked <= Inventory::STALE_SECONDS;
+            $continued = $check && $check->streak * $direction > 0 && $time - $check->checked <= Inventory::STALE_SECONDS * ($pref->poll_minutes ?? 1);
             $n = $continued ? min($threshold, abs($check->streak) + 1) : 1;
             $start = $continued ? $check->started : $time;
             $next[] = ['binding_id' => $id, 'streak' => $direction * $n, 'checked' => $time, 'started' => $start];

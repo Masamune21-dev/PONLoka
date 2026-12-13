@@ -61,10 +61,10 @@ final class Inventory
         $ports = (clone $this->olts)->join('pon_ports as p', 'p.olt_id', '=', 'o.id')
             ->leftJoin('bindings as b', fn ($j) => $j->on('b.olt_id', '=', 'p.olt_id')->on('b.slot', '=', 'p.slot')->on('b.port', '=', 'p.port')->whereNull('b.ended_at'))
             ->when($oltId, fn ($q) => $q->where('o.id', $oltId))->when($portId, fn ($q) => $q->where('p.id', $portId))
-            ->select('p.id', 'p.slot', 'p.port', 'p.description', 'p.traffic', 'p.link_state', 'p.link_observed_at', 'p.inventory_revision', 'o.id as olt_id', 'o.name as olt', 's.name as site')
+            ->select('p.id', 'p.slot', 'p.port', 'p.description', 'p.traffic', 'p.link_state', 'p.link_observed_at', 'p.inventory_revision', 'o.id as olt_id', 'o.poll_minutes', 'o.name as olt', 's.name as site')
             ->selectRaw("count(b.id) as total, sum(case when b.oper='online' then 1 else 0 end) as online, sum(case when b.oper='los' then 1 else 0 end) as los, sum(case when b.oper='dying_gasp' then 1 else 0 end) as dying_gasp,
             count(b.rx_dbm) as rx_count, min(b.rx_dbm) as min_rx, max(b.rx_dbm) as max_rx, min(b.observed_at) as observed_at")
-            ->groupBy('p.id', 'p.slot', 'p.port', 'p.description', 'p.traffic', 'p.link_state', 'p.link_observed_at', 'p.inventory_revision', 'o.id', 'o.name', 's.name')->orderBy('o.name')->orderBy('p.slot')->orderBy('p.port')->get()
+            ->groupBy('p.id', 'p.slot', 'p.port', 'p.description', 'p.traffic', 'p.link_state', 'p.link_observed_at', 'p.inventory_revision', 'o.id', 'o.poll_minutes', 'o.name', 's.name')->orderBy('o.name')->orderBy('p.slot')->orderBy('p.port')->get()
             ->map(function ($port) {
                 $port->type = 'pon';
                 $sample = json_decode($port->traffic ?? 'null', true);
@@ -72,7 +72,7 @@ final class Inventory
                 $port->oper = $port->link_state ?? 'unknown';
                 $port->link_observed_at = self::utc($port->link_observed_at);
                 $port->observed_at = self::utc($port->observed_at);
-                $port->freshness = self::freshness($port->observed_at);
+                $port->freshness = self::freshness($port->observed_at, $port->poll_minutes);
                 foreach (['min_rx', 'max_rx'] as $key) {
                     if ($port->$key !== null) {
                         $port->$key = (float) $port->$key;
@@ -107,13 +107,13 @@ final class Inventory
         $counts = (clone $this->onus)->selectRaw("b.olt_id, count(*) as total, sum(case when b.oper='online' then 1 else 0 end) as online, sum(case when b.oper='los' then 1 else 0 end) as los")->groupBy('b.olt_id');
 
         return (clone $this->olts)->leftJoinSub($counts, 'c', 'c.olt_id', '=', 'o.id')->leftJoin('olt_connections as hw', 'hw.olt_id', '=', 'o.id')
-            ->select('o.id', 'o.name', 'o.vendor', 'o.model', 's.name as site', 's.id as site_id', 'o.last_success_at', 'o.inventory_only', 'o.rack', 'o.chassis_serial', 'o.firmware', 'hw.detected_serial', 'hw.detected_firmware', 'hw.paused as polling_paused', 'o.inventory_revision')
+            ->select('o.id', 'o.name', 'o.vendor', 'o.model', 's.name as site', 's.id as site_id', 'o.last_success_at', 'o.inventory_only', 'o.rack', 'o.chassis_serial', 'o.firmware', 'hw.detected_serial', 'hw.detected_firmware', 'hw.paused as polling_paused', 'o.poll_minutes', 'o.inventory_revision')
             ->selectRaw('coalesce(c.total,0) as total,coalesce(c.online,0) as online,coalesce(c.los,0) as los')
             ->orderBy('o.name')->orderBy('o.id')->get()->map(function ($o) {
                 $o->polling_paused = $o->polling_paused === null ? null : (bool) $o->polling_paused;
                 $o->inventory_only = (bool) $o->inventory_only;
                 $o->last_success_at = self::utc($o->last_success_at);
-                $o->freshness = self::freshness($o->last_success_at);
+                $o->freshness = self::freshness($o->last_success_at, $o->poll_minutes);
 
                 return $o;
             });
@@ -182,7 +182,7 @@ final class Inventory
 
     public function summary(): array
     {
-        $groups = (clone $this->onus)->selectRaw('b.oper,count(*) as total, sum(case when b.observed_at is null or b.observed_at < ? then 1 else 0 end) as stale', [now()->subSeconds(self::STALE_SECONDS)])
+        $groups = (clone $this->onus)->selectRaw('b.oper,count(*) as total, sum(case when b.observed_at is null or b.observed_at < (case o.poll_minutes when 2 then ? when 3 then ? when 5 then ? else ? end) then 1 else 0 end) as stale', array_map(fn ($m) => now()->subSeconds(self::STALE_SECONDS * $m), [2,3,5,1]))
             ->groupBy('b.oper')->get();
 
         return ['counts' => array_replace(array_fill_keys(self::STATES, 0), $groups->pluck('total', 'oper')->all()), 'stale' => $groups->sum('stale'), 'total' => $groups->sum('total')];
@@ -193,9 +193,9 @@ final class Inventory
         return $time ? Carbon::parse($time)->utc()->toIso8601String() : null;
     }
 
-    private static function freshness(?string $time): string
+    private static function freshness(?string $time, int $minutes): string
     {
-        return ! $time ? 'unknown' : (Carbon::parse($time)->lt(now()->subSeconds(self::STALE_SECONDS)->startOfSecond()) ? 'stale' : 'fresh');
+        return ! $time ? 'unknown' : (Carbon::parse($time)->lt(now()->subSeconds(self::STALE_SECONDS * $minutes)->startOfSecond()) ? 'stale' : 'fresh');
     }
 
     private static function resource(object $r): array
@@ -207,13 +207,13 @@ final class Inventory
             'binding' => ['id' => $r->binding_id, 'revision' => $r->revision, 'olt_id' => $r->olt_id,
                 'address' => ['slot' => $r->slot, 'port' => $r->port, 'onu_index' => $r->onu_index]],
             'diagnostics' => ['type' => $r->onu_type, 'admin_state' => $r->admin_state, 'phase' => $r->phase_name, 'cause' => $r->olt_cause, 'cause_code' => $r->olt_cause_code],
-            'state' => ['oper' => $r->oper, 'last_down' => $r->down_oper === null ? null : ['oper' => $r->down_oper, 'seen_at' => gmdate('c', $r->down_seen)], 'observed_at' => $at, 'freshness' => self::freshness($at)],
+            'state' => ['oper' => $r->oper, 'last_down' => $r->down_oper === null ? null : ['oper' => $r->down_oper, 'seen_at' => gmdate('c', $r->down_seen)], 'observed_at' => $at, 'freshness' => self::freshness($at, $r->poll_minutes)],
             'optical' => ['distance_m' => $r->distance_m, 'onu_tx_dbm' => $r->tx_dbm === null ? null : (float) $r->tx_dbm, 'onu_rx_dbm' => $r->rx_dbm === null ? null : (float) $r->rx_dbm, 'observed_at' => $at]];
     }
 
     private function rows(): Builder
     {
-        return (clone $this->onus)->leftJoin('onu_last_down as d', 'd.binding_id', '=', 'b.id')->select('b.distance_m', 'b.tx_dbm', 'b.onu_type', 'b.admin_state', 'b.phase_name', 'b.olt_cause', 'b.olt_cause_code', 'd.oper as down_oper', 'd.seen_at as down_seen', 'n.id', 'n.version', 'n.serial', 'n.name', 'n.description', 'n.label_revision', 's.name as site', 'o.name as olt', 'o.model', 'b.id as binding_id', 'b.revision', 'b.olt_id', 'b.slot', 'b.port', 'b.onu_index', 'b.oper', 'b.observed_at', 'b.rx_dbm');
+        return (clone $this->onus)->leftJoin('onu_last_down as d', 'd.binding_id', '=', 'b.id')->select('o.poll_minutes', 'b.distance_m', 'b.tx_dbm', 'b.onu_type', 'b.admin_state', 'b.phase_name', 'b.olt_cause', 'b.olt_cause_code', 'd.oper as down_oper', 'd.seen_at as down_seen', 'n.id', 'n.version', 'n.serial', 'n.name', 'n.description', 'n.label_revision', 's.name as site', 'o.name as olt', 'o.model', 'b.id as binding_id', 'b.revision', 'b.olt_id', 'b.slot', 'b.port', 'b.onu_index', 'b.oper', 'b.observed_at', 'b.rx_dbm');
     }
 
     public function history(string $id): OnuHistory

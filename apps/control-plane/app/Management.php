@@ -15,6 +15,11 @@ class Management
 
     const ABILITIES = ['inventory.read', 'inventory.manage', 'olt.connection.manage', 'olt.terminal', 'onu.label', 'alarm.ack', 'alarm.assign', 'alarm.silence', 'reports.read', 'audit.read', 'settings.manage', 'users.manage'];
 
+    public static function limits(?string $json): array
+    {
+        return $json ? json_decode($json, true) : [-28, -25, -10, -8];
+    }
+
     public static function access(Request $request, string $tenant): array
     {
         $sites = DB::table('sites')->where('tenant_id', $tenant)->pluck('id');
@@ -37,7 +42,7 @@ class Management
         if ($view === 'settings') {
             $s = DB::table('nms_settings')->where('tenant_id', $tenant)->first();
 
-            return ['name' => DB::table('tenants')->where('id', $tenant)->value('name'), 'refresh_seconds' => $s->refresh_seconds ?? 30, 'confirmations' => $s->confirmations ?? config('monitoring.los_confirmations', 2), 'telegram' => (bool) ($s->telegram ?? false), 'chat' => $s->chat ?? '', 'has_token' => ! empty($s->token), 'recovery' => (bool) ($s->recovery ?? true), 'failed' => DB::table('telegram_queue')->where('tenant_id', $tenant)->where('attempts', '>=', 3)->count()];
+            return ['rx_limits' => self::limits($s->rx_limits ?? null), 'name' => DB::table('tenants')->where('id', $tenant)->value('name'), 'refresh_seconds' => $s->refresh_seconds ?? 30, 'confirmations' => $s->confirmations ?? config('monitoring.los_confirmations', 2), 'telegram' => (bool) ($s->telegram ?? false), 'chat' => $s->chat ?? '', 'has_token' => ! empty($s->token), 'recovery' => (bool) ($s->recovery ?? true), 'failed' => DB::table('telegram_queue')->where('tenant_id', $tenant)->where('attempts', '>=', 3)->count()];
         }
         if ($view === 'audit') {
             $request->validate(['search' => 'nullable|string|max:100']);
@@ -69,7 +74,16 @@ class Management
             DB::table('tenants')->where('id', $tenant)->lockForUpdate()->firstOrFail();
             abort_unless(in_array($view, self::access($request, $tenant)), 403);
             if ($view === 'settings') {
-                $data = $request->validate(['name' => 'required|string|max:80', 'refresh_seconds' => 'required|integer|in:15,30,60,120', 'confirmations' => 'required|integer|between:2,10', 'telegram' => 'required|boolean', 'chat' => ['nullable', 'required_if:telegram,true', 'string', 'regex:/^(-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/'], 'token' => 'nullable|string|regex:/^[0-9]{5,16}:[a-zA-Z0-9_-]{20,100}$/', 'recovery' => 'required|boolean', 'remove' => 'boolean']);
+                $data = $request->validate(['name' => 'required|string|max:80', 'refresh_seconds' => 'required|integer|in:15,30,60,120', 'confirmations' => 'required|integer|between:2,10', 'telegram' => 'required|boolean', 'chat' => ['nullable', 'required_if:telegram,true', 'string', 'regex:/^(-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/'], 'token' => 'nullable|string|regex:/^[0-9]{5,16}:[a-zA-Z0-9_-]{20,100}$/', 'recovery' => 'required|boolean', 'remove' => 'boolean', 'rx_limits' => 'sometimes|array|list|size:4', 'rx_limits.*' => 'required|numeric|between:-50,10|decimal:0,2']);
+                if (isset($data['rx_limits'])) {
+                    $limits = array_map('floatval', $data['rx_limits']);
+                    for ($i = 1; $i < 4; $i++) {
+                        if ($limits[$i] <= $limits[$i - 1]) {
+                            throw ValidationException::withMessages(['rx_limits' => 'Batas RX harus berurutan dari kecil ke besar.']);
+                        }
+                    }
+                    $data['rx_limits'] = json_encode($limits);
+                }
                 $settings = DB::table('nms_settings')->where('tenant_id', $tenant)->first();
                 $data['token'] = ($data['remove'] ?? false) ? null : (! empty($data['token']) ? Crypt::encryptString($data['token']) : ($settings->token ?? null));
                 if ($data['telegram'] && ! $data['token']) {

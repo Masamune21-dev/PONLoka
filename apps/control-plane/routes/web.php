@@ -6,6 +6,7 @@ use App\Application\Commands\InspectOnu;
 use App\Application\Commands\ManageInventory;
 use App\Application\Commands\OltConnection;
 use App\Application\Commands\OltTerminal;
+use App\Application\Commands\OnuDuplicates;
 use App\Application\Commands\PollLedger;
 use App\Application\Commands\ProvisionOlt;
 use App\Application\Queries\Inventory;
@@ -54,6 +55,14 @@ Route::middleware('auth')->group(function () {
         $request->session()->regenerateToken();
 
         return redirect('/login');
+    });
+    Route::prefix('/t/{tenant}/preferences')->whereUuid('tenant')->controller(\App\MonitoringSettings::class)->group(function () {
+        Route::get('health', 'health');
+        Route::get('plans', 'plans');
+        Route::post('telegram', 'testTelegram')->middleware('throttle:3,1,telegram-test')->name('telegram.test');
+        Route::post('{olt}/interval', 'interval')->whereUuid('olt')->name('poll.interval');
+        Route::post('{olt}/plan', 'plan')->whereUuid('olt')->name('backup.plan');
+        Route::post('{olt}/files/{file}', 'download')->whereUuid('olt')->whereNumber('file')->name('backup.download');
     });
     Route::get('/t/{tenant}/manage/{module}', [Management::class, 'data'])->whereUuid('tenant')->whereIn('module', ['settings', 'users', 'roles', 'audit']);
     Route::post('/t/{tenant}/manage/{module}', [Management::class, 'save'])->whereUuid('tenant')->whereIn('module', ['settings', 'users', 'roles'])->middleware('throttle:30,1');
@@ -162,6 +171,14 @@ Route::middleware('auth')->group(function () {
         };
         $device = $section === 'detail';
         $olts = $inventory->olts();
+        if ($view === 'operations' || $device) {
+            $warnings = DB::table('olt_connections')->whereIn('olt_id', $olts->pluck('id'))->whereNotNull('serial_conflicts')->pluck('serial_conflicts', 'olt_id');
+            foreach ($olts as $item) {
+                if (isset($warnings[$item->id])) {
+                    $item->duplicates = OnuDuplicates::warnings($warnings[$item->id]);
+                }
+            }
+        }
         $managedSites = in_array($view, ['olts', 'onus', 'operations'], true) ? ManageInventory::sites($tenant, $request->user()->id) : collect();
         $connection = null;
         if (in_array($section, ['detail', 'unconfigured', 'profiles', 'register', 'uplinks'], true)) {
@@ -216,6 +233,11 @@ Route::middleware('auth')->group(function () {
         $registration = null;
         if ($section === 'register') {
             $used = DB::table('bindings')->where('olt_id', $olt)->whereNull('ended_at')->get(['slot', 'port', 'onu_index'])->groupBy(fn ($b) => "$b->slot/$b->port")->map(fn ($rows) => $rows->pluck('onu_index'));
+            foreach (OnuDuplicates::reserved($olt) as $address) {
+                [$slot, $number, $index] = explode('/', $address);
+                $path = "$slot/$number";
+                $used->put($path, $used->get($path, collect())->push((int) $index));
+            }
             foreach (DB::table('olt_changes')->where(['olt_id' => $olt, 'action' => 'copy'])->whereIn('status', ['sent', 'running', 'staged', 'unknown'])->pluck('target') as $target) {
                 [, $address] = explode('@', $target);
                 [$slot,$number,$index] = explode('/', $address);
@@ -247,8 +269,11 @@ Route::middleware('auth')->group(function () {
             abort_unless(in_array($view, $access), 403);
         }
 
+        $preferences = DB::table('nms_settings')->where('tenant_id', $tenant)->first(['rx_limits','refresh_seconds']);
+        $inventory->tenant->rx_limits = Management::limits($preferences->rx_limits ?? null);
+
         return Inertia::render('Network', [
-            'access' => $access, 'refreshSeconds' => DB::table('nms_settings')->where('tenant_id', $tenant)->value('refresh_seconds') ?? 30,
+            'access' => $access, 'refreshSeconds' => $preferences->refresh_seconds ?? 30,
             'history' => $history ? [
                 'window' => $window,
                 'metrics' => $history->metrics(['from' => gmdate('Y-m-d\TH:i:s\Z', $start), 'to' => gmdate('Y-m-d\TH:i:s\Z', $end)], $end),

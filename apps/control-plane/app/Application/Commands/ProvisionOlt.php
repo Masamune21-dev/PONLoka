@@ -30,6 +30,12 @@ final class ProvisionOlt
     {
         $used = DB::table('bindings')->where(['olt_id' => $olt, 'slot' => $port->slot, 'port' => $port->port])
             ->whereNull('ended_at')->pluck('onu_index');
+        foreach (OnuDuplicates::reserved($olt) as $address) {
+            [$slot, $number, $index] = explode('/', $address);
+            if ((int) $slot === $port->slot && (int) $number === $port->port) {
+                $used->push((int) $index);
+            }
+        }
         // Copies awaiting reconciliation are deliberately absent from active bindings.
         $pending = DB::table('olt_changes')->where('olt_id', $olt)->whereIn('action', ['copy', 'register'])
             ->whereIn('status', ['running', 'sent', 'staged', 'unknown'])
@@ -99,6 +105,7 @@ final class ProvisionOlt
             $port = "$p->slot/$p->port";
             $index = (int) $v['index'];
             $target = "$serial@$port/$index";
+            abort_if(in_array("$port/$index", OnuDuplicates::reserved($olt), true), 409);
             abort_if(DB::table('bindings')->where(['olt_id' => $olt, 'slot' => $p->slot, 'port' => $p->port, 'onu_index' => $index])->whereNull('ended_at')->exists(), 409);
             if ($action === 'copy') {
                 $request->validate(['source' => 'required|uuid']);

@@ -228,7 +228,7 @@ const status = computed(() => {
             return c.error
                 ? t("Pemeriksaan gagal", "Check failed") + " · " + c.error
                 : c.conflicts?.length
-                  ? t("Sebagian data ONU berhasil dibaca", "Partial ONU import")
+                  ? t("Ada nomor seri ganda", "Duplicate serials detected")
                   : c.last_attempt_at
                     ? t("Pembacaan terakhir berhasil", "Last read succeeded")
                     : t("Belum diperiksa", "Not checked yet");
@@ -251,26 +251,6 @@ const status = computed(() => {
             >
                 {{ status }}
             </p>
-            <details v-if="connection.conflicts?.length" class="conflicts">
-                <summary class="warn">
-                    {{ connection.conflicts.flat().length }}
-                    {{
-                        t(
-                            "entri ONU dipisahkan karena nomor seri ganda",
-                            "ONU entries excluded due to duplicate serials",
-                        )
-                    }}
-                </summary>
-                <small>{{
-                    t(
-                        "Setiap baris menunjukkan alamat slot/port/ONU dengan nomor seri yang sama.",
-                        "Each line groups slot/port/ONU addresses sharing a serial.",
-                    )
-                }}</small>
-                <p v-for="group in connection.conflicts" :key="group[0]">
-                    {{ group.join(" ↔ ") }}
-                </p>
-            </details>
         </div>
         <div v-if="pollingEnabled && editable && connection.ip" class="actions">
             <button
@@ -464,18 +444,11 @@ const status = computed(() => {
 }
 .snmp {
     justify-content: space-between;
-    padding: 14px 18px;
+    padding: 14px var(--inset);
     overflow-wrap: anywhere;
 }
 p {
     margin-top: 7px;
-}
-.conflicts {
-    font-size: 13px;
-}
-.conflicts summary {
-    cursor: pointer;
-    font-weight: 600;
 }
 small {
     color: var(--muted);

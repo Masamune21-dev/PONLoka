@@ -47,7 +47,7 @@ final class ReconcileOnu
         }
     }
 
-    private static function closeAlarm(object $binding, int $actor, string $note): void
+    private static function closeAlarm(object $binding, ?int $actor, string $note): void
     {
         $alarm = DB::table('los_alarms')->where('binding_id', $binding->id)->whereNull('resolved_at')->lockForUpdate()->first();
         if ($alarm) {
@@ -56,8 +56,21 @@ final class ReconcileOnu
         }
     }
 
+    public static function move(object $b, string $destination, ?int $actor): void
+    {
+        [$slot, $port, $index] = array_map('intval', explode('/', $destination));
+        DB::table('bindings')->where('id', $b->id)->update(['ended_at' => now()]);
+        self::closeAlarm($b, $actor, 'ONU moved');
+        $b->id = (string) Str::uuid();
+        $b->revision++;
+        $b->slot = $slot;
+        $b->port = $port;
+        $b->onu_index = $index;
+        DB::table('bindings')->insert(['id' => $b->id, 'tenant_id' => $b->tenant_id, 'onu_id' => $b->onu_id, 'olt_id' => $b->olt_id, 'slot' => $slot, 'port' => $port, 'onu_index' => $index, 'revision' => $b->revision, 'started_at' => now()]);
+    }
+
     // A staged duplicate is authorized only for this active binding and exact target.
-    // Retain the source until a complete snapshot sees the destination alone.
+    // When both are present, the duplicate selector compares their live states.
     public static function copies(string $olt, $active, array $ports, array $rows): array
     {
         $copies = DB::table('olt_changes as c')->join('bindings as b', 'b.id', '=', 'c.source_id')
@@ -97,7 +110,6 @@ final class ReconcileOnu
                 throw new DomainException('IDENTITY_CONFLICT');
             }
             if (isset($seen[$sn][$source])) {
-                unset($rows[$seen[$sn][$dest][0]]);
                 $log->update(['status' => 'staged']);
 
                 continue;
@@ -105,15 +117,8 @@ final class ReconcileOnu
             if ($copy->status !== 'staged' && $copy->status !== 'sent') {
                 throw new DomainException('IDENTITY_CONFLICT');
             }
-            DB::table('bindings')->where('id', $b->id)->update(['ended_at' => now()]);
-            self::closeAlarm($b, $copy->actor_id, 'ONU moved');
             DB::table('onu_controls')->where(['binding_id' => $b->id, 'action' => 'delete', 'status' => 'sent'])->update(['status' => 'confirmed']);
-            $b->id = (string) Str::uuid();
-            $b->revision++;
-            $b->slot = $slot;
-            $b->port = $port;
-            $b->onu_index = $idx;
-            DB::table('bindings')->insert(['id' => $b->id, 'tenant_id' => $b->tenant_id, 'onu_id' => $b->onu_id, 'olt_id' => $olt, 'slot' => $slot, 'port' => $port, 'onu_index' => $idx, 'revision' => $b->revision, 'started_at' => now()]);
+            self::move($b, $dest, $copy->actor_id);
             $log->update(['status' => 'moved']);
         }
 

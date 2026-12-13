@@ -56,6 +56,7 @@ const p = defineProps<{
     actor: number;
     states: Record<string, string>;
     staleSeconds: number;
+    ages: Record<string, number>;
 }>();
 const t = (id: string, en: string) => (p.en ? en : id);
 const root = "/t/" + p.tenant;
@@ -133,7 +134,9 @@ const stamp = (s: string) => formatWib(s, p.en, "compact");
 const muted = (a: Incident) =>
     !!a.silenced_until && Date.parse(a.silenced_until) > p.now;
 const stale = (a: Incident) =>
-    !a.observed_at || p.now - Date.parse(a.observed_at) > p.staleSeconds * 1000;
+    !a.observed_at ||
+    p.now - Date.parse(a.observed_at) >
+        (p.ages[a.olt_id] ?? p.staleSeconds) * 1000;
 const busy = ref(false),
     error = ref(""),
     reason = ref(""),
@@ -592,7 +595,7 @@ async function act(action: string) {
 }
 .incident {
     width: 100%;
-    padding: 14px 18px;
+    padding: 14px var(--inset);
     border: none;
     border-top: 1px solid var(--line);
     border-radius: 0;
@@ -657,7 +660,7 @@ small {
     justify-content: space-between;
 }
 .detail-heading {
-    padding: 18px var(--card-gap);
+    padding: var(--inset);
     border-bottom: 1px solid var(--line);
     align-items: flex-start;
 }
@@ -673,7 +676,7 @@ dl {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 14px;
-    padding: var(--card-gap);
+    padding: var(--inset);
 }
 dd {
     font-weight: 600;
@@ -681,7 +684,7 @@ dd {
 }
 .jump,
 .silenced {
-    padding: 0 var(--card-gap) var(--card-gap);
+    padding: 0 var(--inset) var(--inset);
     gap: 18px;
 }
 .jump a {
@@ -691,7 +694,7 @@ dd {
 .controls {
     background: var(--bg);
     border-block: 1px solid var(--line);
-    padding: 14px var(--card-gap);
+    padding: 14px var(--inset);
     gap: 8px;
 }
 .controls form {

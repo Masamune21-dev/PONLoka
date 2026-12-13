@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { Check, TriangleAlert, CircleAlert } from "@lucide/vue";
-import { rxLevel } from "./rx";
+import { useRx } from "./rx";
+const { rxLevel } = useRx();
 // Historical readings have no live status. Only an explicit offline state hides RX.
 const p = withDefaults(
     defineProps<{

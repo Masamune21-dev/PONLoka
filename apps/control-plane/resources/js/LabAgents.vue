@@ -231,7 +231,7 @@ small {
 }
 article {
     border-top: 1px solid var(--line);
-    padding: 16px 22px;
+    padding: 16px var(--inset);
 }
 .agent-row {
     display: grid;

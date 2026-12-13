@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch, onUnmounted } from "vue";
+import { router } from "@inertiajs/vue3";
+import { defaultLimits } from "./rx";
+import SettingsForm from "./SettingsForm.vue";
+import DeviceSettings from "./DeviceSettings.vue";
+import { HardDrive, HeartPulse, Radio, Timer, RotateCcw } from "@lucide/vue";
 import type { Port } from "./PonPorts.vue";
 import { Link } from "@inertiajs/vue3";
 import axios from "axios";
@@ -29,6 +34,7 @@ import {
 import { confirmAction, notify } from "./feedback";
 import { formatWib } from "./time";
 const p = defineProps<{
+    tenant: { polling_enabled: boolean; simulation: boolean };
     actorId: number;
     ports: Port[];
     view: string;
@@ -50,6 +56,7 @@ type Member = {
     abilities: string[];
 };
 type Config = {
+    rx_limits: number[];
     name: string;
     refresh_seconds: number;
     confirmations: number;
@@ -160,6 +167,83 @@ const labels = computed<Record<string, string>>(() => ({
     "settings.manage": t("Pengaturan semua lokasi", "Settings for all sites"),
     "users.manage": t("Kelola pengguna dan peran", "Manage users and roles"),
 }));
+const tabs = computed(() => [
+    { id: "general", icon: Building2, label: t("Umum", "General") },
+    { id: "rx", icon: Radio, label: t("Redaman ONU", "ONU RX") },
+    { id: "polling", icon: Timer, label: "Polling" },
+    { id: "alarms", icon: Bell, label: "Alarm LOS" },
+    { id: "telegram", icon: Send, label: "Telegram" },
+    { id: "system", icon: HeartPulse, label: t("Sistem", "System") },
+    { id: "backup", icon: HardDrive, label: "Backup" },
+]);
+const tab = ref("general");
+let savedConfig = "";
+async function selectTab(next: string) {
+    if (tab.value === next || saving.value || testing.value || busy.value)
+        return;
+    if (savedConfig && JSON.stringify(config.value) !== savedConfig) {
+        if (
+            !(await confirmAction(
+                t("Buang perubahan?", "Discard changes?"),
+                t(
+                    "Perubahan di tab ini belum disimpan.",
+                    "This tab has unsaved changes.",
+                ),
+                t("Buang", "Discard"),
+                p.en,
+            ))
+        )
+            return;
+        config.value = JSON.parse(savedConfig);
+    }
+    tab.value = next;
+}
+const savedChat = ref("");
+const testing = ref(false);
+async function testBot() {
+    if (
+        !(await confirmAction(
+            t("Kirim pesan tes?", "Send test message?"),
+            "Telegram · " + savedChat.value,
+            t("Kirim", "Send"),
+            p.en,
+        ))
+    )
+        return;
+    testing.value = true;
+    try {
+        await axios.post(p.root + "/preferences/telegram", {
+            chat: savedChat.value,
+        });
+        notify(t("Pesan tes terkirim.", "Test message sent."));
+    } catch (e) {
+        notify(
+            axios.isAxiosError(e) && e.response?.status === 429
+                ? t(
+                      "Tunggu satu menit sebelum mencoba lagi.",
+                      "Wait a minute before retrying.",
+                  )
+                : t(
+                      "Tes gagal. Periksa token, ID chat, dan izin bot.",
+                      "Test failed. Check token, chat ID and bot permissions.",
+                  ),
+            "error",
+        );
+    } finally {
+        testing.value = false;
+    }
+}
+const rxLabels = computed(() => [
+    t("Kritis bawah", "Low critical"),
+    t("Waspada bawah", "Low warning"),
+    t("Waspada atas", "High warning"),
+    t("Kritis atas", "High critical"),
+]);
+const rxValid = computed(() =>
+    config.value?.rx_limits.every(
+        (v, i, a) => Number.isFinite(v) && (!i || v > a[i - 1]),
+    ),
+);
 let seq = 0;
 async function load(n = 1) {
     const current = ++seq;
@@ -173,8 +257,11 @@ async function load(n = 1) {
             { params: { page: n, search: search.value } },
         );
         if (current !== seq) return;
-        if (p.view === "settings") config.value = data;
-        else if (["roles", "users"].includes(p.view)) {
+        if (p.view === "settings") {
+            config.value = data;
+            savedChat.value = data.chat;
+            savedConfig = JSON.stringify(data);
+        } else if (["roles", "users"].includes(p.view)) {
             roles.value = data.roles;
             users.value = data.users;
             sites.value = data.sites;
@@ -233,7 +320,8 @@ async function save(data: Config | Role | Member, remove = false) {
         role.value = undefined;
         notify(t("Perubahan disimpan.", "Changes saved."));
         if (p.view === "settings") {
-            window.location.reload();
+            await load();
+            router.reload({ only: ["tenant", "refreshSeconds"] });
             return;
         }
         await load();
@@ -353,155 +441,242 @@ const guides = computed(() =>
             {{ error }}
             <button @click="load()">{{ t("Coba lagi", "Retry") }}</button>
         </p>
-        <form
-            class="panel preferences"
-            v-if="view === 'settings' && config"
-            @submit.prevent="save(config)"
-        >
-            <section>
-                <div class="section-intro">
-                    <h2><Building2 />{{ t("Umum", "General") }}</h2>
-                    <small>{{
-                        t(
-                            "Identitas organisasi dan interval pembaruan dasbor.",
-                            "Organization and dashboard refresh interval.",
-                        )
-                    }}</small>
-                </div>
-                <div class="fields">
-                    <label
-                        >{{ t("Nama organisasi", "Organization name")
-                        }}<input
-                            v-model.trim="config.name"
+        <template v-if="view === 'settings' && config">
+            <nav class="olt-tabs" :aria-label="t('Pengaturan', 'Settings')">
+                <a
+                    v-for="item in tabs"
+                    :key="item.id"
+                    :href="'#' + item.id"
+                    :aria-current="tab === item.id ? 'page' : undefined"
+                    @click.prevent="selectTab(item.id)"
+                    ><component :is="item.icon" />{{ item.label }}</a
+                >
+            </nav>
+            <DeviceSettings
+                v-if="['polling', 'system', 'backup'].includes(tab)"
+                :key="tab"
+                :tab="tab"
+                :tenant="tenant"
+                :en="en"
+                :root="root"
+            />
+            <SettingsForm
+                v-else-if="tab === 'general'"
+                :en="en"
+                :disabled="saving || testing || !rxValid"
+                @save="save(config)"
+            >
+                <template #title
+                    ><Building2 />{{ t("Umum", "General") }}</template
+                >
+                <template #description>{{
+                    t(
+                        "Identitas organisasi dan interval pembaruan dasbor.",
+                        "Organization and dashboard refresh interval.",
+                    )
+                }}</template>
+
+                <label
+                    >{{ t("Nama organisasi", "Organization name")
+                    }}<input v-model.trim="config.name" required maxlength="80"
+                /></label>
+                <label
+                    >{{ t("Pembaruan tampilan", "Page refresh")
+                    }}<select v-model="config.refresh_seconds">
+                        <option
+                            v-for="n in [15, 30, 60, 120]"
+                            :key="n"
+                            :value="n"
+                        >
+                            {{ n }} {{ t("detik", "seconds") }}
+                        </option>
+                    </select></label
+                >
+                <small class="span"
+                    >ZTE C300 / C320 &nbsp; · &nbsp; Asia/Jakarta (WIB)</small
+                >
+            </SettingsForm>
+            <SettingsForm
+                v-else-if="tab === 'alarms'"
+                :en="en"
+                :disabled="saving || testing || !rxValid"
+                @save="save(config)"
+            >
+                <template #title><Bell />Alarm LOS</template>
+                <template #description>{{
+                    t(
+                        "Ambang yang sama berlaku untuk konfirmasi gangguan dan pemulihan.",
+                        "The same threshold applies to incidents and recovery.",
+                    )
+                }}</template>
+
+                <label class="span"
+                    >{{ t("Konfirmasi status", "Status confirmation")
+                    }}<span class="threshold"
+                        ><input
+                            type="number"
+                            min="2"
+                            max="10"
                             required
-                            maxlength="80"
-                    /></label>
-                    <label
-                        >{{ t("Pembaruan tampilan", "Page refresh")
-                        }}<select v-model="config.refresh_seconds">
-                            <option
-                                v-for="n in [15, 30, 60, 120]"
-                                :key="n"
-                                :value="n"
-                            >
-                                {{ n }} {{ t("detik", "seconds") }}
-                            </option>
-                        </select></label
-                    >
-                    <small class="span"
-                        >ZTE C300 / C320 &nbsp; · &nbsp; Asia/Jakarta
-                        (WIB)</small
-                    >
-                </div>
-            </section>
-            <section>
-                <div class="section-intro">
-                    <h2><Bell />Alarm LOS</h2>
-                    <small>{{
-                        t(
-                            "Ambang yang sama berlaku untuk konfirmasi gangguan dan pemulihan.",
-                            "The same threshold applies to incidents and recovery.",
-                        )
-                    }}</small>
-                </div>
-                <div class="fields">
-                    <label class="span"
-                        >{{ t("Konfirmasi status", "Status confirmation")
-                        }}<span class="threshold"
-                            ><input
-                                type="number"
-                                min="2"
-                                max="10"
-                                required
-                                v-model.number="config.confirmations"
-                            />{{
-                                t(
-                                    "kali polling berturut-turut",
-                                    "consecutive polls",
-                                )
-                            }}</span
-                        ></label
-                    >
-                </div>
-            </section>
-            <section>
-                <div class="section-intro">
-                    <h2><Send />Bot Telegram</h2>
-                    <small>{{
-                        t(
-                            "Pesan berisi nama OLT, port, seri ONU dan waktu kejadian.",
-                            "Messages include OLT, port, ONU serial and incident time.",
-                        )
-                    }}</small>
-                </div>
-                <div class="fields">
-                    <label class="check span switch"
-                        ><input
-                            type="checkbox"
-                            v-model="config.telegram"
-                            @change="config.remove = false"
-                        />{{
-                            t("Kirim notifikasi LOS", "Send LOS notifications")
-                        }}</label
-                    >
-                    <label
-                        >{{ t("Token bot", "Bot token")
-                        }}<input
-                            type="password"
-                            autocomplete="new-password"
-                            v-model.trim="config.token"
-                            :disabled="config.remove"
-                            :required="config.telegram && !config.has_token"
-                            :placeholder="
-                                config.has_token
-                                    ? t('Token tersimpan', 'Saved token')
-                                    : t('Masukkan token', 'Enter token')
-                            "
-                    /></label>
-                    <label
-                        >Chat ID<input
-                            v-model.trim="config.chat"
-                            :required="config.telegram"
-                            :placeholder="
-                                t('ID grup atau channel', 'Group or channel ID')
-                            "
-                    /></label>
-                    <label
-                        class="check span"
-                        v-if="config.has_token && !config.telegram"
-                        ><input type="checkbox" v-model="config.remove" />{{
-                            t("Hapus token tersimpan", "Remove saved token")
-                        }}</label
-                    >
-                    <label class="check span switch"
-                        ><input
-                            type="checkbox"
-                            v-model="config.recovery"
-                            :disabled="!config.telegram"
+                            v-model.number="config.confirmations"
                         />{{
                             t(
-                                "Kirim pemberitahuan saat pulih",
-                                "Notify on recovery",
+                                "kali polling berturut-turut",
+                                "consecutive polls",
                             )
-                        }}</label
+                        }}</span
+                    ></label
+                >
+            </SettingsForm>
+            <SettingsForm
+                v-else-if="tab === 'telegram'"
+                :en="en"
+                :disabled="saving || testing || !rxValid"
+                @save="save(config)"
+            >
+                <template #title><Send />Bot Telegram</template>
+                <template #description>{{
+                    t(
+                        "Pesan berisi nama OLT, port, seri ONU dan waktu kejadian.",
+                        "Messages include OLT, port, ONU serial and incident time.",
+                    )
+                }}</template>
+
+                <label class="check span switch"
+                    ><input
+                        type="checkbox"
+                        v-model="config.telegram"
+                        @change="config.remove = false"
+                    />{{
+                        t("Kirim notifikasi LOS", "Send LOS notifications")
+                    }}</label
+                >
+                <label
+                    >{{ t("Token bot", "Bot token")
+                    }}<input
+                        type="password"
+                        autocomplete="new-password"
+                        v-model.trim="config.token"
+                        :disabled="config.remove"
+                        :required="config.telegram && !config.has_token"
+                        :placeholder="
+                            config.has_token
+                                ? t('Token tersimpan', 'Saved token')
+                                : t('Masukkan token', 'Enter token')
+                        "
+                /></label>
+                <label
+                    >Chat ID<input
+                        v-model.trim="config.chat"
+                        :required="config.telegram"
+                        :placeholder="
+                            t('ID grup atau channel', 'Group or channel ID')
+                        "
+                /></label>
+                <label
+                    class="check span"
+                    v-if="config.has_token && !config.telegram"
+                    ><input type="checkbox" v-model="config.remove" />{{
+                        t("Hapus token tersimpan", "Remove saved token")
+                    }}</label
+                >
+                <label class="check span switch"
+                    ><input
+                        type="checkbox"
+                        v-model="config.recovery"
+                        :disabled="!config.telegram"
+                    />{{
+                        t(
+                            "Kirim pemberitahuan saat pulih",
+                            "Notify on recovery",
+                        )
+                    }}</label
+                >
+                <div class="actions span">
+                    <button
+                        type="button"
+                        :disabled="
+                            testing ||
+                            saving ||
+                            !config.has_token ||
+                            !config.chat ||
+                            config.chat !== savedChat ||
+                            !!config.token ||
+                            config.remove
+                        "
+                        @click="testBot"
                     >
-                    <strong class="span" v-if="config.failed"
-                        >{{
-                            t(
-                                "Pesan gagal setelah tiga percobaan",
-                                "Messages failed after three attempts",
-                            )
+                        <Send />{{
+                            testing
+                                ? t("Mengirim…", "Sending…")
+                                : t("Kirim pesan tes", "Send test message")
                         }}
-                        · {{ config.failed }}</strong
-                    >
+                    </button>
+                    <small>{{
+                        t(
+                            "Tes memakai token dan ID chat yang sudah disimpan.",
+                            "Tests use the saved token and chat ID.",
+                        )
+                    }}</small>
                 </div>
-            </section>
-            <div class="form-footer">
-                <button class="primary" :disabled="saving">
-                    <Save />{{ t("Simpan pengaturan", "Save settings") }}
-                </button>
-            </div>
-        </form>
+                <strong class="span" v-if="config.failed"
+                    >{{
+                        t(
+                            "Pesan gagal setelah tiga percobaan",
+                            "Messages failed after three attempts",
+                        )
+                    }}
+                    · {{ config.failed }}</strong
+                >
+            </SettingsForm>
+            <SettingsForm
+                v-else-if="tab === 'rx'"
+                :en="en"
+                :disabled="saving || testing || !rxValid"
+                @save="save(config)"
+            >
+                <template #title>
+                    <Radio />{{ t("Batas RX ONU", "ONU RX thresholds") }}
+                </template>
+                <template #description>{{
+                    t(
+                        "Warna pada daftar ONU dan grafik mengikuti batas ini. Alarm LOS tetap berdasarkan status perangkat.",
+                        "These thresholds control list and chart colors. LOS alarms use device status.",
+                    )
+                }}</template>
+
+                <label v-for="(label, i) in rxLabels" :key="i"
+                    >{{ label }} (dBm)<input
+                        type="number"
+                        required
+                        step="0.01"
+                        min="-50"
+                        max="10"
+                        v-model.number="config.rx_limits[i]"
+                /></label>
+                <small v-if="rxValid" class="span"
+                    >{{ t("Rentang baik", "Healthy range") }} ·
+                    {{ config.rx_limits[1] }} &lt; RX &lt;
+                    {{ config.rx_limits[2] }} dBm</small
+                >
+                <small class="span" role="alert" v-else>{{
+                    t(
+                        "Isi batas dari nilai terkecil ke terbesar.",
+                        "Enter thresholds in ascending order.",
+                    )
+                }}</small>
+                <div class="span">
+                    <button
+                        type="button"
+                        @click="config.rx_limits = [...defaultLimits]"
+                    >
+                        <RotateCcw />{{
+                            t("Kembalikan nilai awal", "Restore defaults")
+                        }}
+                    </button>
+                </div>
+            </SettingsForm>
+        </template>
         <div class="panel" v-else-if="view === 'guide'">
             <div class="panel-title">
                 <h2>
@@ -1054,8 +1229,7 @@ const guides = computed(() =>
 .management,
 .block,
 label,
-.fields,
-.preferences section {
+.fields {
     display: grid;
     min-width: 0;
     gap: var(--card-gap);
@@ -1085,8 +1259,7 @@ label,
     padding: var(--inset);
 }
 .block h2,
-.form-footer,
-.preferences section {
+.form-footer {
     padding: var(--inset);
 }
 .block h2 {
@@ -1101,24 +1274,11 @@ label,
     justify-content: flex-end;
     padding-block: 14px;
 }
-.preferences section {
-    grid-template-columns: minmax(220px, 32%) minmax(0, 1fr);
-    gap: 32px;
-    align-items: start;
-    padding-block: 24px;
-}
-.preferences section + section {
-    border-top: 1px solid var(--line);
-}
 small {
     display: block;
     color: var(--muted);
     font-size: 13px;
     line-height: 1.55;
-}
-.section-intro small {
-    margin: 5px 0 0 26px;
-    max-width: 35ch;
 }
 .fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1381,17 +1541,6 @@ summary svg {
     padding: 7px 13px;
     font-size: 13px;
     white-space: nowrap;
-}
-@media (max-width: 850px) {
-    .preferences section {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 16px;
-        padding-block: 18px;
-    }
-    .section-intro small {
-        max-width: none;
-        margin-left: 0;
-    }
 }
 @media (max-width: 640px) {
     .fields {

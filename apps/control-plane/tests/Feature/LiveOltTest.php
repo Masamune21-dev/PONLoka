@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Application\Commands\OltConnection;
 use App\Application\Commands\OltMeasurements;
+use App\Application\Commands\OnuDuplicates;
 use App\Infrastructure\Agent\ZteLoginCheck;
 use App\Infrastructure\Agent\ZteReader;
 use App\Models\User;
@@ -133,6 +134,60 @@ final class LiveOltTest extends TestCase
         $this->assertSame(['discovery_ok' => false], $measurement->discovery($previous, ['1/1' => true], []));
     }
 
+    public function test_duplicate_serial_follows_only_the_online_pon_and_preserves_history(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->withoutVite();
+        $key = sys_get_temp_dir().'/olt-'.bin2hex(random_bytes(12));
+        config(['monitoring.olt_key' => $key]);
+        try {
+            $this->artisan('nms:init', ['email' => $user->email])->assertSuccessful();
+            $tenant = DB::table('tenants')->sole()->id;
+            $site = DB::table('sites')->sole()->id;
+            $this->artisan('nms:allow', ['site' => $site, 'ip' => '192.0.2.10'])->assertSuccessful();
+            $url = "/t/$tenant/olts";
+            $this->post($url, ['site_id' => $site, 'name' => 'Lab', 'vendor' => 'ZTE', 'model' => 'C300', 'rack' => null, 'firmware' => null, 'chassis_serial' => null, 'connect' => true, 'ip' => '192.0.2.10', 'snmp_port' => 161, 'community' => 'lab-read'])->assertSessionHasNoErrors();
+            $id = DB::table('olts')->sole()->id;
+            $sn = 'ZTEG00000001';
+            $a = ['slot' => 2, 'port' => 15, 'onu_id' => 28, 'serial_number' => $sn, 'phase_state' => 'Working', 'phase_state_code' => 3, 'rx_power_dbm' => -23];
+            $b = ['slot' => 3, 'port' => 5, 'onu_id' => 4, 'rx_power_dbm' => -19] + $a;
+            $other = ['serial_number' => 'ZTEG00000002', 'onu_id' => 9] + $a;
+            $off = ['phase_state' => 'LOS', 'phase_state_code' => 1, 'rx_power_dbm' => null];
+            $reader = $this->mock(ZteReader::class);
+            $poll = function (array $rows) use ($reader, $other) {
+                $reader->shouldReceive('read')->once()->andReturn(['driver' => 'zte', 'system' => ['sys_object_id' => '1.3.6.1.4.1.3902.1012', 'sys_descr' => 'C300'], 'ports' => [['slot' => 2, 'port' => 15], ['slot' => 3, 'port' => 5]], 'onus' => [...$rows, $other]]);
+                $this->travel(61)->seconds();
+                $this->artisan('nms:poll')->assertSuccessful();
+
+                return DB::table('poll_jobs')->orderByDesc('queued_at')->first();
+            };
+            $poll([$off + $a]);
+            $original = DB::table('bindings')->where('onu_index', 28)->sole();
+            $job = $poll([$b, $off + $a]);
+            $this->assertSame('succeeded', $job->state);
+            $this->assertSame(2, $job->observations);
+            $this->assertDatabaseHas('bindings', ['onu_id' => $original->onu_id, 'revision' => 2, 'slot' => 3, 'port' => 5, 'onu_index' => 4, 'rx_dbm' => -19, 'ended_at' => null]);
+            $this->assertDatabaseHas('onu_samples', ['binding_id' => $original->id]);
+            $this->assertSame(['2/15/28'], OnuDuplicates::reserved($id));
+            $this->get("/t/$tenant/operations")->assertInertia(fn ($p) => $p->where('olts.0.duplicates.0.selected', '3/5/4'));
+            $poll([$off + $a, $b]);
+            $this->assertDatabaseCount('bindings', 3);
+            $this->assertSame('partial', $poll([$a, $b])->state);
+            $this->assertSame(1, DB::table('poll_jobs')->orderByDesc('queued_at')->value('observations'));
+            $this->assertSame('succeeded', $poll([$off + $a, $off + $b])->state);
+            $this->assertDatabaseHas('bindings', ['onu_id' => $original->onu_id, 'revision' => 2, 'oper' => 'los', 'ended_at' => null]);
+            $this->assertSame('succeeded', $poll([$a, $off + $b])->state);
+            $this->assertDatabaseHas('bindings', ['onu_id' => $original->onu_id, 'revision' => 3, 'port' => 15, 'ended_at' => null]);
+            $this->assertSame('succeeded', $poll([$a])->state);
+            $this->assertDatabaseHas('olt_connections', ['olt_id' => $id, 'serial_conflicts' => null, 'error' => null]);
+            $this->assertDatabaseCount('onus', 2);
+        } finally {
+            if (is_file($key)) {
+                unlink($key);
+            }
+        }
+    }
+
     public function test_live_inventory_and_scoped_read(): void
     {
         $this->seed();
@@ -178,6 +233,10 @@ final class LiveOltTest extends TestCase
                 $duplicates['onus'][] = ['serial_number' => 'ZTEG00000088', 'onu_id' => $index] + $reply['onus'][0];
             }
             $collision = $reply;
+            // A warning still commits independent PON counters between these two samples.
+            $collision['system']['sys_uptime'] = '9000';
+            $collision['measurements']['counter_time'] = 130;
+            $collision['measurements']['counters'][11] = ['in' => '3750100', 'out' => '7500100'];
             $collision['onus'][] = ['onu_id' => 8] + $reply['onus'][0];
             $reader = $this->mock(ZteReader::class);
             $reader->shouldReceive('read')->times(4)->andReturn($duplicates, $collision, $reply, $partial);
@@ -187,7 +246,12 @@ final class LiveOltTest extends TestCase
             $this->assertSame([['1/1/6', '1/1/7']], OltConnection::display($id, $owner->id)->conflicts);
             $this->post($url.'/poll', ['action' => 'refresh'])->assertStatus(303);
             $this->artisan('nms:poll')->assertSuccessful();
-            $this->assertDatabaseHas('olt_connections', ['error' => 'IDENTITY_CONFLICT']);
+            $this->assertDatabaseHas('olt_connections', ['olt_id' => $id, 'error' => null]);
+            $this->assertDatabaseHas('poll_jobs', ['olt_id' => $id, 'state' => 'partial', 'observations' => 0, 'error_code' => 'DUPLICATE_SERIAL']);
+            $this->get('/t/'.$tenant.'/operations')->assertInertia(fn ($page) => $page
+                ->where('olts.0.duplicates.0.serial', 'ZTEG00000099')
+                ->where('olts.0.duplicates.0.selected', null)
+                ->where('olts.0.duplicates.0.locations.1.address', '1/1/8'));
             $this->post($url.'/poll', ['action' => 'refresh'])->assertStatus(303);
             $this->artisan('nms:poll')->assertSuccessful();
             $this->assertSame(null, DB::table('olt_connections')->value('error'));

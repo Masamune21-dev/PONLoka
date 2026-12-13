@@ -15,6 +15,7 @@
 | **Profil layanan** | Kelola profil ZTE dan periksa VLAN pada uplink |
 | **Alarm** | Tinjau LOS, tetapkan penanggung jawab dan kirim notifikasi Telegram |
 | **Laporan** | Filter data per perangkat atau port, lalu unduh PDF, XLSX atau CSV |
+| **Pengaturan** | Atur batas RX, interval polling, Telegram, status layanan dan backup harian OLT |
 | **Administrasi** | Atur pengguna, peran, akses lokasi dan log audit |
 
 ## Mulai cepat
@@ -41,7 +42,7 @@ php artisan serve --host=127.0.0.1 --port=8181
 
 Buka [PONLoka di komputer lokal](http://127.0.0.1:8181/login). Gunakan email dan kata sandi yang Anda buat saat inisialisasi. Ringkasan awal akan menampilkan nol perangkat.
 
-Di terminal kedua, masuk ke `PONLoka/apps/control-plane` dan jalankan penjadwal untuk polling serta Telegram.
+Di terminal kedua, masuk ke `PONLoka/apps/control-plane` dan jalankan penjadwal untuk polling, Telegram dan backup terjadwal.
 
 ```bash
 php artisan schedule:work

@@ -40,7 +40,7 @@ final class PollOlt
                 DB::table('poll_jobs')->where('id', $job->id)->update(['state' => 'failed', 'finished_at' => now(), 'error_code' => 'TIMEOUT']);
                 $job = null;
             }
-            if (! $job && $last?->gt(now()->subSeconds(55))) {
+            if (! $job && $last?->gt(now()->subSeconds($device->poll_minutes * 60 - 5))) {
                 return null;
             }
             OltConnection::queue($device);
@@ -72,7 +72,8 @@ final class PollOlt
                     throw new DomainException('CONFIG_CHANGED');
                 }
                 $count = $this->import->apply($current, $connection, $reply);
-                $partial = DB::table('olt_connections')->where('olt_id', $id)->whereNotNull('serial_conflicts')->exists();
+                $warnings = OnuDuplicates::warnings(DB::table('olt_connections')->where('olt_id', $id)->value('serial_conflicts'));
+                $partial = collect($warnings)->contains(fn ($group) => $group['selected'] === null);
                 $lease->update(['state' => $partial ? 'partial' : 'succeeded', 'error_code' => $partial ? 'DUPLICATE_SERIAL' : null, 'observations' => $count, 'finished_at' => now()]);
             }, 3);
         } catch (\Throwable $e) {

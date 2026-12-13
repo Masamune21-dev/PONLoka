@@ -4,7 +4,7 @@ summary,
     gap: 10px;
     align-items: center;
     flex-wrap: wrap;
-    padding: 14px 18px;
+    padding: 14px var(--inset);
 }
 summary {
     font-weight: 600;
@@ -37,7 +37,7 @@ small {
 }
 th,
 td {
-    padding: 10px 16px;
+    padding: 10px var(--inset);
     white-space: normal;
     overflow-wrap: anywhere;
 }
@@ -54,7 +54,7 @@ td small {
         display: block;
     }
     tr {
-        padding: 10px 16px;
+        padding: 10px var(--inset);
         border-top: 1px solid var(--line);
     }
     td {
@@ -87,7 +87,7 @@ td small {
 }
 .section-head {
     justify-content: space-between;
-    padding: 18px;
+    padding: var(--inset);
 }
 .section-head h2 {
     margin: 0 0 4px;

@@ -204,3 +204,9 @@ Artisan::command('nms:terminal-bridge', function () {
         return $e instanceof \DomainException ? 2 : 1;
     }
 })->purpose('Serve one authorized terminal stream for the local WebSocket gateway');
+
+\Illuminate\Support\Facades\Schedule::call(fn () => \Illuminate\Support\Facades\Cache::forever('nms:heartbeat', time()))->everyMinute();
+
+Artisan::command('nms:backups', function () {
+    app(\App\Application\Commands\BackupOlts::class)->run();
+})->purpose('Back up scheduled OLT configurations')->everyMinute()->withoutOverlapping(60)->runInBackground();

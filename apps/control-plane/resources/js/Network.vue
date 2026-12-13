@@ -37,9 +37,11 @@ import PollTrend from "./PollTrend.vue";
 import AlarmCenter, { type Incident } from "./AlarmCenter.vue";
 import PonPorts, { type Port } from "./PonPorts.vue";
 import OnuHistory, { type HistoryData } from "./OnuHistory.vue";
-import { computed, ref, onUnmounted, watch } from "vue";
+import { rxThresholds } from "./rx";
+import { provide, computed, ref, onUnmounted, watch } from "vue";
 import LabAgents, { type LabAgent } from "./LabAgents.vue";
 import Brand from "./Brand.vue";
+import OnuWarnings, { type DuplicateGroup } from "./OnuWarnings.vue";
 import PollSwitch from "./PollSwitch.vue";
 import PollHistory, { type PollJob } from "./PollHistory.vue";
 import { Head, Link, router, usePoll } from "@inertiajs/vue3";
@@ -122,6 +124,8 @@ export type Onu = {
     };
 };
 type Olt = DeviceRecord & {
+    duplicates?: DuplicateGroup[];
+    poll_minutes: number;
     polling_paused: boolean | null;
     site: string;
     online: number;
@@ -135,6 +139,7 @@ const p = defineProps<{
         id: string;
         simulation: boolean;
         polling_enabled: boolean;
+        rx_limits: number[];
     };
     view: string;
     access: string[];
@@ -178,6 +183,16 @@ const p = defineProps<{
     alarmCount: number;
     operations?: PollJob[] | null;
 }>();
+provide(
+    rxThresholds,
+    computed(() => p.tenant.rx_limits),
+);
+const ages = computed(() =>
+    Object.fromEntries(
+        p.olts.map((o) => [o.id, p.staleSeconds * (o.poll_minutes || 1)]),
+    ),
+);
+const staleAfter = (id: string) => ages.value[id] ?? p.staleSeconds;
 usePoll(p.refreshSeconds * 1000, {
     only: [
         "tenant",
@@ -318,7 +333,8 @@ function age(at: string | null) {
 }
 const stale = computed(() =>
     p.olts.filter(
-        (o) => !o.inventory_only && seconds(o.last_success_at) > p.staleSeconds,
+        (o) =>
+            !o.inventory_only && seconds(o.last_success_at) > staleAfter(o.id),
     ),
 );
 const device = computed(() => p.olts.find((o) => o.id === p.deviceId));
@@ -653,8 +669,8 @@ const description = computed(
                     "Choose what each role can do.",
                 ),
                 settings: t(
-                    "Atur tampilan, deteksi gangguan dan notifikasi jaringan.",
-                    "Configure display, fault detection and network alerts.",
+                    "Kelola pemantauan, notifikasi dan backup OLT.",
+                    "Manage monitoring, notifications and OLT backups.",
                 ),
                 guide: t(
                     "Temukan langkah kerja untuk pemantauan dan pengelolaan jaringan.",
@@ -1057,12 +1073,25 @@ const ring = computed(() => {
                         </button>
                     </div>
                 </div>
+                <template
+                    v-if="view === 'operations' || oltSection === 'detail'"
+                >
+                    <template v-for="o in olts" :key="o.id">
+                        <OnuWarnings
+                            v-if="
+                                o.duplicates?.length &&
+                                (view === 'operations' || device?.id === o.id)
+                            "
+                            :groups="o.duplicates"
+                            :olt="o.name"
+                            :at="o.last_success_at"
+                            :en="en"
+                        />
+                    </template>
+                </template>
                 <PollSwitch
                     :devices="view === 'operations' ? pollDevices : undefined"
-                    v-if="
-                        !tenant.simulation &&
-                        ['operations', 'settings'].includes(view)
-                    "
+                    v-if="!tenant.simulation && view === 'operations'"
                     :enabled="!!tenant.polling_enabled"
                     :root="root"
                     :editable="access.includes('settings')"
@@ -1140,7 +1169,7 @@ const ring = computed(() => {
                                 warn:
                                     !device.inventory_only &&
                                     seconds(device.last_success_at) >
-                                        staleSeconds,
+                                        staleAfter(device.id),
                             }"
                             >{{
                                 device.inventory_only
@@ -1300,7 +1329,8 @@ const ring = computed(() => {
                     :stale="
                         connection.paused ||
                         !!connection.error ||
-                        seconds(connection.discovery_read_at) > staleSeconds
+                        seconds(connection.discovery_read_at) >
+                            staleAfter(deviceId ?? '')
                     "
                 />
                 <ServiceProfiles
@@ -1389,6 +1419,7 @@ const ring = computed(() => {
                     :root="portPath"
                 />
                 <Management
+                    :tenant="tenant"
                     v-else-if="moduleTitle"
                     :key="view + moduleRefresh"
                     :actor-id="actorId"
@@ -1408,6 +1439,7 @@ const ring = computed(() => {
                     :states="states"
                     :now="now"
                     :stale-seconds="staleSeconds"
+                    :ages="ages"
                 />
                 <PollHistory
                     v-else-if="view === 'operations'"
@@ -1701,7 +1733,7 @@ const ring = computed(() => {
                                                 warn:
                                                     !o.inventory_only &&
                                                     seconds(o.last_success_at) >
-                                                        staleSeconds,
+                                                        staleAfter(o.id),
                                             }"
                                         >
                                             <Clock3 class="wide age-icon" />{{
@@ -1838,7 +1870,7 @@ const ring = computed(() => {
                                     <span
                                         v-if="
                                             seconds(detail.state.observed_at) >
-                                            staleSeconds
+                                            staleAfter(detail.binding.olt_id)
                                         "
                                         class="warn"
                                         >{{ t("Terlambat", "Stale") }}</span
@@ -2333,12 +2365,15 @@ const ring = computed(() => {
                                                 warn:
                                                     seconds(
                                                         r.state.observed_at,
-                                                    ) > staleSeconds,
+                                                    ) >
+                                                    staleAfter(
+                                                        r.binding.olt_id,
+                                                    ),
                                             }"
                                         >
                                             {{
                                                 seconds(r.state.observed_at) >
-                                                staleSeconds
+                                                staleAfter(r.binding.olt_id)
                                                     ? t("Terlambat", "Stale")
                                                     : t("Usia data", "Age")
                                             }}
@@ -2439,14 +2474,14 @@ const ring = computed(() => {
                                         :class="{
                                             warn:
                                                 seconds(r.state.observed_at) >
-                                                staleSeconds,
+                                                staleAfter(r.binding.olt_id),
                                         }"
                                     >
                                         {{ age(r.state.observed_at)
                                         }}<small
                                             v-if="
                                                 seconds(r.state.observed_at) >
-                                                staleSeconds
+                                                staleAfter(r.binding.olt_id)
                                             "
                                             >{{
                                                 t("Terlambat", "Stale")

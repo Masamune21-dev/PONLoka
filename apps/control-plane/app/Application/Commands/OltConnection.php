@@ -109,7 +109,8 @@ final class OltConnection
         if (! self::permitted($actor, $row->site_id)) {
             unset($row->ip,$row->port);
         } else {
-            $row->conflicts = json_decode(DB::table('olt_connections')->where('olt_id', $id)->value('serial_conflicts') ?? '[]', true);
+            $warnings = OnuDuplicates::warnings(DB::table('olt_connections')->where('olt_id', $id)->value('serial_conflicts'));
+            $row->conflicts = array_map(fn ($group) => array_column($group['locations'], 'address'), $warnings);
             OltAccessProfile::describe($id, $row);
         }
 

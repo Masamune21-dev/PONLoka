@@ -26,13 +26,18 @@ class ZteProvision extends ZteLoginCheck
             $host = preg_quote(substr($prompt, 0, -1), '~');
             $deadline = microtime(true) + 20;
             $exchange = function (#[\SensitiveParameter] string $cmd, string $mode = '') use ($s, $filter, $host, $deadline) {
+                $backup = $cmd === 'show running-config';
+                $limit = $backup ? 16777216 : 524288;
+                if ($backup) {
+                    $deadline = microtime(true) + 120;
+                }
                 $line = $cmd."\r\n";
                 if (preg_match('/[[:cntrl:]]/', $cmd) || microtime(true) > $deadline || @fwrite($s, $line) !== strlen($line)) {
                     throw new DomainException('cli');
                 }
                 $body = '';
                 $expect = $mode === '' ? '' : '\('.$mode.'\)';
-                while (! feof($s) && microtime(true) < $deadline && strlen($body) < 524288) {
+                while (! feof($s) && microtime(true) < $deadline && strlen($body) < $limit) {
                     $chunk = @fread($s, 4096);
                     if ($chunk === false) {
                         break;
@@ -45,6 +50,9 @@ class ZteProvision extends ZteLoginCheck
                         break;
                     }
                     $body .= preg_replace('/\x1b\[[0-9;?]*[a-zA-Z]/', '', $text);
+                    if ($backup && ! str_ends_with(rtrim(substr($body,-256)), '#')) {
+                        continue;
+                    }
                     if (preg_match('/(?:^|[\r\n])\h*(?:%|error\b|failure\b|failed\b|invalid\b|denied\b|unknown command|incomplete command|ambiguous command)/i', $body)) {
                         throw new DomainException('cli');
                     }

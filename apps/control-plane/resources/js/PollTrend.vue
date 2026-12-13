@@ -138,7 +138,7 @@ const peak = computed(() =>
     color: var(--muted);
 }
 .legend {
-    padding: 6px 18px 14px;
+    padding: 6px var(--inset) 14px;
     gap: 18px;
     font-size: 13px;
 }

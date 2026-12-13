@@ -60,6 +60,8 @@ final class OnuHistory
         }
         abort_if($from < $now - $limits[$resolution], 422);
         $period = ['raw' => 0, 'hourly' => 3600, 'daily' => 86400][$resolution];
+        $minutes = (clone $this->scope)->orderByDesc('b.revision')->value('o.poll_minutes') ?? 1;
+        $interval = 60 * $minutes;
         $points = [];
         $samples = 0;
         $valid = 0;
@@ -87,7 +89,7 @@ final class OnuHistory
                 $samples += $count;
                 $valid += $n;
                 $sum += (int) ($r->total ?? 0);
-                $covered += min($count, (int) ceil(min($period, $stop - $t) / 60));
+                $covered += min($count, (int) ceil(min($period, $stop - $t) / $interval));
                 if ($n) {
                     $min = min($min ?? PHP_INT_MAX, (int) $r->low);
                     $max = max($max ?? PHP_INT_MIN, (int) $r->high);
@@ -101,8 +103,8 @@ final class OnuHistory
             $slots = [];
             foreach ($rows as $r) {
                 $time = (int) $r->sample_time;
-                $slots[intdiv($time - $from, 60)] = true;
-                $gap = $last && ($last->binding_id !== $r->binding_id || $time - $last->sample_time > Inventory::STALE_SECONDS);
+                $slots[intdiv($time - $from, $interval)] = true;
+                $gap = $last && ($last->binding_id !== $r->binding_id || $time - $last->sample_time > Inventory::STALE_SECONDS * $minutes);
                 $samples++;
                 if ($r->rx_milli !== null) {
                     $valid++;
@@ -119,7 +121,7 @@ final class OnuHistory
 
         return ['metric' => 'onu_rx_dbm', 'unit' => 'dBm', 'effective_resolution' => $resolution,
             'from' => gmdate('Y-m-d\TH:i:s\Z', $bucketStart), 'to' => gmdate('Y-m-d\TH:i:s\Z', $to),
-            'sample_count' => $samples, 'valid_count' => $valid, 'coverage' => min(1, round($covered / ceil(($to - $bucketStart) / 60), 4)),
+            'sample_count' => $samples, 'valid_count' => $valid, 'coverage' => min(1, round($covered / ceil(($to - $bucketStart) / $interval), 4)),
             'min' => $valid ? $min / 1000 : null, 'avg' => $valid ? round($sum / $valid / 1000, 3) : null, 'max' => $valid ? $max / 1000 : null, 'points' => $points];
     }
 }

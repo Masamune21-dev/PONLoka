@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { formatWib } from "./time";
-import { rxLevel } from "./rx";
+import { useRx } from "./rx";
+const { rxLevel, limits } = useRx();
 import RxBadge from "./RxBadge.vue";
 import { computed, ref, watch } from "vue";
 import { router } from "@inertiajs/vue3";
@@ -196,12 +197,16 @@ function inspect(e: PointerEvent) {
             </div>
             <div class="caption zones">
                 <span data-level="good"
-                    >{{ t("Baik", "Healthy") }} &gt; −25
-                    {{ t("dan", "and") }} &lt; −10</span
+                    >{{ t("Baik", "Healthy") }} &gt; {{ limits[1] }}
+                    {{ t("dan", "and") }} &lt; {{ limits[2] }}</span
                 ><span data-level="warning"
-                    >{{ t("Waspada", "Warning") }} −28…−25 / −10…−8</span
+                    >{{ t("Waspada", "Warning") }} {{ limits[0] }}…{{
+                        limits[1]
+                    }}
+                    / {{ limits[2] }}…{{ limits[3] }}</span
                 ><span data-level="critical"
-                    >{{ t("Kritis", "Critical") }} ≤ −28 / ≥ −8 dBm</span
+                    >{{ t("Kritis", "Critical") }} ≤ {{ limits[0] }} / ≥
+                    {{ limits[3] }} dBm</span
                 >
             </div>
             <div class="stats">

@@ -159,7 +159,15 @@ const stamp = (s: string) => formatWib(s, p.en, "compact");
                 </dd>
                 <dt>{{ en ? "Attempts" : "Percobaan" }}</dt>
                 <dd>{{ job.attempts }}</dd>
-                <template v-if="job.error_code && job.state !== 'paused'"
+                <template v-if="job.error_code === 'DUPLICATE_SERIAL'">
+                    <dt>{{ en ? "Warning" : "Peringatan" }}</dt>
+                    <dd class="warn">
+                        {{
+                            en ? "Duplicate ONU serial" : "Nomor seri ONU ganda"
+                        }}
+                    </dd>
+                </template>
+                <template v-else-if="job.error_code && job.state !== 'paused'"
                     ><dt>{{ en ? "Error code" : "Kode kesalahan" }}</dt>
                     <dd class="bad">{{ job.error_code }}</dd></template
                 >

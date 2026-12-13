@@ -134,8 +134,8 @@ async function toggle(device?: PollDevice) {
             {{
                 enabled
                     ? t(
-                          "Semua lokasi · OLT yang tidak dijeda diperiksa setiap menit.",
-                          "All sites · OLTs are checked every minute unless individually paused.",
+                          "Semua lokasi · OLT yang tidak dijeda diperiksa sesuai interval masing-masing.",
+                          "All sites · OLTs are checked at their configured intervals unless paused.",
                       )
                     : t(
                           "Semua lokasi · Status perangkat dan alarm menampilkan data terakhir sebelum polling dimatikan.",

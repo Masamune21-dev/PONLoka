@@ -718,7 +718,7 @@ async function submit(event: Event) {
 }
 .block-fields,
 .review {
-    padding: 18px;
+    padding: var(--inset);
 }
 .section-top,
 .modes,
@@ -876,10 +876,6 @@ h2 svg {
     }
 }
 @media (max-width: 760px) {
-    .block-fields,
-    .review {
-        padding: 14px;
-    }
     .modes button {
         min-height: 40px;
     }
