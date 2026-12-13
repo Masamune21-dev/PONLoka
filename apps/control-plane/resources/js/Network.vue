@@ -122,6 +122,7 @@ export type Onu = {
     };
 };
 type Olt = DeviceRecord & {
+    polling_paused: boolean | null;
     site: string;
     online: number;
     total: number;
@@ -202,6 +203,22 @@ usePoll(p.refreshSeconds * 1000, {
         "onuControls",
     ],
     showProgress: false,
+});
+const pollDevices = computed(() => {
+    const allowed = new Set(
+        p.managedSites
+            .filter((site) => site.can_connect)
+            .map((site) => site.id),
+    );
+    return p.olts
+        .filter((o) => !o.inventory_only && o.polling_paused !== null)
+        .map((o) => ({
+            id: o.id,
+            name: o.name,
+            site: o.site,
+            enabled: !o.polling_paused,
+            editable: allowed.has(o.site_id),
+        }));
 });
 const breakdown = computed(() =>
     Object.entries(states.value)
@@ -1041,6 +1058,7 @@ const ring = computed(() => {
                     </div>
                 </div>
                 <PollSwitch
+                    :devices="view === 'operations' ? pollDevices : undefined"
                     v-if="
                         !tenant.simulation &&
                         ['operations', 'settings'].includes(view)

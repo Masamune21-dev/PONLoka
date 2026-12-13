@@ -107,9 +107,10 @@ final class Inventory
         $counts = (clone $this->onus)->selectRaw("b.olt_id, count(*) as total, sum(case when b.oper='online' then 1 else 0 end) as online, sum(case when b.oper='los' then 1 else 0 end) as los")->groupBy('b.olt_id');
 
         return (clone $this->olts)->leftJoinSub($counts, 'c', 'c.olt_id', '=', 'o.id')->leftJoin('olt_connections as hw', 'hw.olt_id', '=', 'o.id')
-            ->select('o.id', 'o.name', 'o.vendor', 'o.model', 's.name as site', 's.id as site_id', 'o.last_success_at', 'o.inventory_only', 'o.rack', 'o.chassis_serial', 'o.firmware', 'hw.detected_serial', 'hw.detected_firmware', 'o.inventory_revision')
+            ->select('o.id', 'o.name', 'o.vendor', 'o.model', 's.name as site', 's.id as site_id', 'o.last_success_at', 'o.inventory_only', 'o.rack', 'o.chassis_serial', 'o.firmware', 'hw.detected_serial', 'hw.detected_firmware', 'hw.paused as polling_paused', 'o.inventory_revision')
             ->selectRaw('coalesce(c.total,0) as total,coalesce(c.online,0) as online,coalesce(c.los,0) as los')
             ->orderBy('o.name')->orderBy('o.id')->get()->map(function ($o) {
+                $o->polling_paused = $o->polling_paused === null ? null : (bool) $o->polling_paused;
                 $o->inventory_only = (bool) $o->inventory_only;
                 $o->last_success_at = self::utc($o->last_success_at);
                 $o->freshness = self::freshness($o->last_success_at);

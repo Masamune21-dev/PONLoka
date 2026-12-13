@@ -81,7 +81,7 @@ Status link menunjukkan koneksi antarmuka. Status SFP mengikuti respons modul te
 ## Mematikan polling SNMP
 
 - **Semua OLT** — buka **Polling** atau **Pengaturan**, pilih **Matikan polling**, lalu konfirmasi. Tindakan ini memerlukan izin pengaturan seluruh lokasi dan berlaku untuk jaringan yang sedang dibuka.
-- **Satu OLT** — buka **Detail OLT → Pemantauan → Matikan polling**. Gunakan akun yang dapat mengelola inventaris dan koneksi di lokasi perangkat.
+- **Satu OLT** — buka **Polling → Polling per OLT** dan ubah sakelar di baris perangkat. Kontrol yang sama tersedia di **Detail OLT → Pemantauan**. Saat polling jaringan nonaktif, pilihan per OLT disimpan dan berlaku setelah jaringan diaktifkan kembali. Gunakan akun yang dapat mengelola inventaris dan koneksi di lokasi perangkat.
 
 Antrean dibatalkan. Pembacaan yang sudah dikirim ke perangkat dapat selesai, tetapi hasilnya diabaikan. Data terakhir dan histori tetap tersedia. Alarm LOS baru dan pemulihan tidak dapat dideteksi selama polling mati. Pemuatan ulang halaman hanya membaca data tersimpan.
 

@@ -94,7 +94,7 @@ Route::middleware('auth')->group(function () {
         }, 3);
 
         return back(303);
-    })->whereUuid('tenant')->middleware('throttle:10,1')->name('polling');
+    })->whereUuid('tenant')->middleware('throttle:10,1,network-polling:')->name('polling');
 
     Route::post('/t/{tenant}/olts/{olt}/registration-preview', [ProvisionOlt::class, 'previewRegistration'])
         ->whereUuid(['tenant', 'olt'])->middleware('throttle:60,1,registration-preview:');
@@ -115,7 +115,7 @@ Route::middleware('auth')->group(function () {
                 $device = DB::table('olts')->where('tenant_id', $tenant)->whereIn('site_id', $sites)->where('id', $olt)->lockForUpdate()->firstOrFail();
                 $query = DB::table('olt_connections')->where('olt_id', $olt);
                 $conn = $query->firstOrFail();
-                if (! $enabled) {
+                if (! $enabled && $action === 'refresh') {
                     throw ValidationException::withMessages(['action' => 'Polling jaringan dinonaktifkan.']);
                 }
                 if ($action === 'pause') {
@@ -127,12 +127,14 @@ Route::middleware('auth')->group(function () {
                     } elseif ($conn->paused) {
                         return;
                     }
-                    OltConnection::queue($device);
+                    if ($enabled) {
+                        OltConnection::queue($device);
+                    }
                 }
             }, 3);
 
             return back(303);
-        })->whereUuid(['tenant', 'olt']);
+        })->whereUuid(['tenant', 'olt'])->name('olt.poll');
         Route::patch('/{olt}/ports/{port}', ManageInventory::class)->whereUuid(['tenant', 'olt', 'port'])->name('pon.edit');
     });
     $network = function (Request $request, string $tenant) {
@@ -160,7 +162,7 @@ Route::middleware('auth')->group(function () {
         };
         $device = $section === 'detail';
         $olts = $inventory->olts();
-        $managedSites = in_array($view, ['olts', 'onus'], true) ? ManageInventory::sites($tenant, $request->user()->id) : collect();
+        $managedSites = in_array($view, ['olts', 'onus', 'operations'], true) ? ManageInventory::sites($tenant, $request->user()->id) : collect();
         $connection = null;
         if (in_array($section, ['detail', 'unconfigured', 'profiles', 'register', 'uplinks'], true)) {
             $current = $olts->firstWhere('id', $olt);

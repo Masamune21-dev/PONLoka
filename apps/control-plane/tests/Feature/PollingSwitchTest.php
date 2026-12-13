@@ -36,6 +36,14 @@ class PollingSwitchTest extends TestCase
             $second = $add(2);
             $third = $add(3);
             $this->post("$root/olts/$first/poll", ['action' => 'pause'])->assertStatus(303);
+            $this->get("$root/operations")->assertInertia(fn ($page) => $page
+                ->where('olts.0.polling_paused', true)->where('olts.1.polling_paused', false)
+                ->where('managedSites.0.can_connect', true));
+            $this->assertDatabaseHas('nms_audit', ['action' => 'olt.poll.pause', 'target' => $first]);
+            $connection = ['user_id' => $user->id, 'site_id' => $site, 'ability' => 'olt.connection.manage'];
+            DB::table('site_grants')->where($connection)->delete();
+            $this->postJson("$root/olts/$first/poll", ['action' => 'resume'])->assertNotFound();
+            DB::table('site_grants')->insert($connection);
             $grant = ['user_id' => $user->id, 'site_id' => $site, 'ability' => 'settings.manage'];
             DB::table('site_grants')->where($grant)->delete();
             $this->post("$root/polling", ['action' => 'pause'])->assertForbidden();
@@ -45,6 +53,10 @@ class PollingSwitchTest extends TestCase
             foreach ([$second, $third] as $id) {
                 $this->assertDatabaseHas('poll_jobs', ['olt_id' => $id, 'state' => 'failed', 'error_code' => 'PAUSED']);
             }
+            $this->post("$root/olts/$first/poll", ['action' => 'resume'])->assertStatus(303);
+            $this->assertDatabaseHas('olt_connections', ['olt_id' => $first, 'paused' => false]);
+            $this->post("$root/olts/$first/poll", ['action' => 'pause'])->assertStatus(303);
+            $this->assertDatabaseMissing('poll_jobs', ['state' => 'queued']);
             $fourth = $add(4);
             $this->assertDatabaseMissing('poll_jobs', ['olt_id' => $fourth]);
             $this->postJson("$root/olts/$second/poll", ['action' => 'refresh'])->assertUnprocessable();
