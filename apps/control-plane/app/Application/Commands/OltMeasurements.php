@@ -6,7 +6,7 @@ final class OltMeasurements
 {
     public function __construct(private array $data) {}
 
-    public function traffic(int $index, ?string $previous, string $uptime): ?string
+    public function traffic(int $index, ?string $previous, string $uptime, int $minutes = 1, bool $uplink = false): ?string
     {
         $sample = $this->data['counters'][$index] ?? null;
         $at = $this->data['counter_time'] ?? null;
@@ -15,9 +15,11 @@ final class OltMeasurements
         }
         $old = json_decode($previous ?? 'null', true);
         $elapsed = $at - ($old['sampled_at'] ?? 0);
-        $valid = ($old['index'] ?? null) === $index && $elapsed > 0 && $elapsed <= 300 && $uptime > $old['uptime'];
+        $valid = ($old['index'] ?? null) === $index && $elapsed > 0 && $elapsed <= $minutes * 90 && $uptime > $old['uptime'];
         $result = ['sampled_at' => $at, 'index' => $index, 'uptime' => $uptime];
-        foreach (['in' => 'up_mbps', 'out' => 'down_mbps'] as $key => $rate) {
+        // Rates are relative to subscribers. Inbound uplink octets are downstream.
+        $directions = $uplink ? ['in' => 'down_mbps', 'out' => 'up_mbps'] : ['in' => 'up_mbps', 'out' => 'down_mbps'];
+        foreach ($directions as $key => $rate) {
             $result[$key] = $sample[$key];
             $result[$rate] = $valid && $sample[$key] >= $old[$key] ? round(($sample[$key] - $old[$key]) * 8 / $elapsed / 1000000, 3) : null;
         }

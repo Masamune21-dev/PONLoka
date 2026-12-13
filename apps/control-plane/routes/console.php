@@ -85,8 +85,9 @@ Artisan::command('lab:exchange', function () {
 
 Artisan::command('metrics:prune', function () {
     $count = app(RecordObservations::class)->prune();
+    $count += DB::table('port_traffic')->where('sampled_at', '<', now()->subDay()->timestamp)->delete();
     $this->info("Expired metric rows removed: $count");
-})->purpose('Expire ONU raw samples and rollups')->hourly();
+})->purpose('Expire ONU metrics and port traffic')->hourly();
 
 Artisan::command('lab:alarm-grants', function () {
     if (! app()->environment('local')) {

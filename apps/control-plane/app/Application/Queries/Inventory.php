@@ -88,6 +88,25 @@ final class Inventory
         return $portId ? $ports->first() : $ports;
     }
 
+    public function traffic(string $olt, string $interface, int $minutes): array
+    {
+        $device = (clone $this->olts)->where('o.id', $olt)->firstOrFail(['o.poll_minutes', 'o.site_id']);
+        if (Str::isUuid($interface)) {
+            $port = DB::table('pon_ports')->where(['olt_id' => $olt, 'id' => $interface])->firstOrFail(['slot', 'port']);
+            $interface = "$port->slot/$port->port";
+        } else {
+            $site = \App\Application\Commands\ManageInventory::sites($this->tenant->id, $this->actor)->firstWhere('id', $device->site_id);
+            abort_unless($site?->can_connect && preg_match('~^x?gei[_-]\d{1,3}/\d{1,3}/\d{1,3}$~D', $interface), 404);
+        }
+        $to = now()->timestamp;
+        $from = $to - $minutes * 60;
+        $samples = DB::table('port_traffic')->where(['olt_id' => $olt, 'interface' => $interface])
+            ->whereBetween('sampled_at', [$from, $to])->orderBy('sampled_at')
+            ->get(['sampled_at', 'interval_seconds', 'down_mbps', 'up_mbps']);
+
+        return ['from' => $from, 'to' => $to, 'interval' => $device->poll_minutes * 60, 'samples' => $samples];
+    }
+
     public function portDirectory(string $oltId)
     {
         $ports = $this->ports($oltId);

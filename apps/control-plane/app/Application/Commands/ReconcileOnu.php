@@ -9,8 +9,76 @@ use Illuminate\Support\Str;
 
 final class ReconcileOnu
 {
-    // Only a new, complete poll can acknowledge removal. Unrelated missing rows still roll back the transaction.
-    public static function reconcile(object $device, $active, array $serials, array $ports): void
+    // Do not restore a deleted attachment from a walk that began before its removal.
+    public static function currentRows(string $olt, array $rows): array
+    {
+        $started = DB::table('olt_connections')->where('olt_id', $olt)->value('last_attempt_at');
+        if (! $started) {
+            return $rows;
+        }
+        $removed = DB::table('bindings as b')->join('onu_controls as a', 'a.binding_id', '=', 'b.id')
+            ->join('onus as n', 'n.id', '=', 'b.onu_id')->where('b.olt_id', $olt)
+            ->whereNotNull('b.ended_at')->where('a.finished_at', '>=', $started)->where('a.action', 'delete')->where('a.status', 'confirmed')
+            ->get(['n.serial','b.slot','b.port','b.onu_index'])->keyBy(fn ($b) => "$b->serial@$b->slot/$b->port/$b->onu_index");
+        if ($removed->isEmpty()) {
+            return $rows;
+        }
+
+        return array_values(array_filter($rows, fn ($r) => ! $removed->has(strtoupper(trim($r['serial_number'] ?? '')).'@'.$r['slot'].'/'.$r['port'].'/'.$r['onu_id'])));
+    }
+
+    // Resolve the exact attachment before matching serials. A previously reported
+    // duplicate can remain on another PON after removing the selected registration.
+    public static function deletions(object $device, $active, array $rows, array $ports): void
+    {
+        $connection = DB::table('olt_connections')->where('olt_id', $device->id)->first(['last_attempt_at', 'serial_conflicts']);
+        if (! $connection?->last_attempt_at) {
+            return;
+        }
+        $started = Carbon::parse($connection->last_attempt_at);
+        $pending = DB::table('onu_controls as a')->join('bindings as b', 'a.binding_id', '=', 'b.id')
+            ->where('b.olt_id', $device->id)->whereNull('b.ended_at')->where('a.status', 'sent')
+            ->where('a.finished_at', '<', $started)->where('a.finished_at', '>=', $started->copy()->subMinutes(max(10, 3 * ($device->poll_minutes ?? 1))))
+            ->where('a.action', 'delete')->select('a.*')->get();
+        if ($pending->isEmpty()) {
+            return;
+        }
+        $byId = $active->keyBy('id');
+        $prior = collect(OnuDuplicates::warnings($connection->serial_conflicts))->keyBy('serial');
+        $seen = [];
+        foreach ($rows as $row) {
+            $seen[strtoupper(trim($row['serial_number'] ?? ''))][] = $row['slot'].'/'.$row['port'].'/'.$row['onu_id'];
+        }
+        foreach ($pending as $item) {
+            $binding = $byId->get($item->binding_id);
+            if (! $binding || ! isset($ports[$binding->slot.'/'.$binding->port])) {
+                continue;
+            }
+            $source = "$binding->slot/$binding->port/$binding->onu_index";
+            $remaining = $seen[$binding->serial] ?? [];
+            if (in_array($source, $remaining, true)) {
+                continue;
+            }
+            if ($remaining) {
+                $known = array_column($prior->get($binding->serial)['locations'] ?? [], 'address');
+                if (count($remaining) !== 1 || array_diff([$source, ...$remaining], $known)) {
+                    continue;
+                }
+            }
+            self::confirmDeletion($binding->id, $item->id, $item->actor_id);
+            $active->forget($binding->serial);
+            $byId->forget($binding->id);
+        }
+    }
+
+    public static function confirmDeletion(string $binding, string $action, int $actor): void
+    {
+        DB::table('bindings')->where('id', $binding)->whereNull('ended_at')->update(['ended_at' => now()]);
+        self::closeAlarm($binding, $actor, 'ONU deregistered');
+        DB::table('onu_controls')->where('id', $action)->update(['status' => 'confirmed']);
+    }
+
+    public static function reconcile(object $device): void
     {
         $started = DB::table('olt_connections')->where('olt_id', $device->id)->value('last_attempt_at');
         if (! $started) {
@@ -19,37 +87,17 @@ final class ReconcileOnu
         $pending = DB::table('onu_controls as a')->join('bindings as b', 'a.binding_id', '=', 'b.id')
             ->where('b.olt_id', $device->id)->whereNull('b.ended_at')->where('a.status', 'sent')
             ->where('a.finished_at', '<', $started)->where('a.finished_at', '>=', Carbon::parse($started)->subMinutes(10))
-            ->whereIn('a.action', ['enable', 'disable', 'delete'])->select('a.*')->get();
-        if ($pending->isEmpty()) {
-            return;
-        }
-        $byId = $active->keyBy('id');
+            ->whereIn('a.action', ['enable', 'disable'])->get(['a.id', 'a.action', 'b.admin_state']);
         foreach ($pending as $item) {
-            $binding = $byId->get($item->binding_id);
-            if (! $binding) {
-                continue;
+            if ($item->admin_state === ($item->action === 'enable' ? 'active' : 'disabled')) {
+                DB::table('onu_controls')->where('id', $item->id)->update(['status' => 'confirmed']);
             }
-            if ($item->action !== 'delete') {
-                $admin = DB::table('bindings')->where('id', $binding->id)->value('admin_state');
-                if ($admin === ($item->action === 'enable' ? 'active' : 'disabled')) {
-                    DB::table('onu_controls')->where('id', $item->id)->update(['status' => 'confirmed']);
-                }
-
-                continue;
-            }
-            if (isset($serials[$binding->serial]) || ! isset($ports[$binding->slot.'/'.$binding->port])) {
-                continue;
-            }
-            DB::table('bindings')->where('id', $binding->id)->update(['ended_at' => now()]);
-            self::closeAlarm($binding, $item->actor_id, 'ONU deregistered');
-            DB::table('onu_controls')->where('id', $item->id)->update(['status' => 'confirmed']);
-            $active->forget($binding->serial);
         }
     }
 
-    private static function closeAlarm(object $binding, ?int $actor, string $note): void
+    private static function closeAlarm(string $binding, ?int $actor, string $note): void
     {
-        $alarm = DB::table('los_alarms')->where('binding_id', $binding->id)->whereNull('resolved_at')->lockForUpdate()->first();
+        $alarm = DB::table('los_alarms')->where('binding_id', $binding)->whereNull('resolved_at')->lockForUpdate()->first();
         if ($alarm) {
             DB::table('los_alarms')->where('id', $alarm->id)->update(['state' => 'resolved', 'resolved_at' => time(), 'version' => $alarm->version + 1, 'silenced_until' => null]);
             DB::table('alarm_events')->insert(['id' => Str::uuid(), 'alarm_id' => $alarm->id, 'version' => $alarm->version + 1, 'action' => 'resolved', 'occurred_at' => time(), 'actor_id' => $actor, 'note' => $note]);
@@ -60,7 +108,7 @@ final class ReconcileOnu
     {
         [$slot, $port, $index] = array_map('intval', explode('/', $destination));
         DB::table('bindings')->where('id', $b->id)->update(['ended_at' => now()]);
-        self::closeAlarm($b, $actor, 'ONU moved');
+        self::closeAlarm($b->id, $actor, 'ONU moved');
         $b->id = (string) Str::uuid();
         $b->revision++;
         $b->slot = $slot;

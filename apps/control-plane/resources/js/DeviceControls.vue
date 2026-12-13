@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import axios from "axios";
+import { controlFailure } from "./controlFailure";
 import { RotateCw, Power, PowerOff, Trash2, TriangleAlert } from "@lucide/vue";
 import type { Onu } from "./Network.vue";
 import { notify } from "./feedback";
@@ -15,6 +16,7 @@ const emit = defineEmits<{
     confirming: [value: boolean];
     sending: [value: boolean];
     done: [];
+    deleted: [];
 }>();
 const t = (id: string, en: string) => (p.en ? en : id);
 const options = [
@@ -88,7 +90,8 @@ async function submit() {
     if (!a || !valid.value) return;
     pending.value = true;
     emit("sending", true);
-    let success = false;
+    let success = false,
+        deleted = false;
     try {
         const response = await axios.post(
             p.root + "/onus/" + p.row.id + "/control",
@@ -103,7 +106,13 @@ async function submit() {
             },
             { timeout: 30000 },
         );
-        success = response.status === 202 && response.data.status === "sent";
+        deleted =
+            a.key === "delete" &&
+            response.status === 200 &&
+            response.data.status === "confirmed";
+        success =
+            deleted ||
+            (response.status === 202 && response.data.status === "sent");
         if (!success) throw Error();
     } catch (e) {
         const code = axios.isAxiosError(e) ? e.response?.status : undefined;
@@ -112,7 +121,8 @@ async function submit() {
             : undefined;
         chooseAfterFailure();
         error.value =
-            code === 409
+            controlFailure(message, p.en) ??
+            (code === 409
                 ? t(
                       "Status atau penempatan berubah, atau ada aksi dalam satu menit terakhir. Muat ulang sebelum mencoba lagi.",
                       "Status or placement changed, or a recent action exists. Refresh first.",
@@ -127,21 +137,39 @@ async function submit() {
                           "Batas tindakan tercapai. Tunggu satu menit.",
                           "Action limit reached. Wait one minute.",
                       )
-                    : message === "login_failed" || message === "unavailable"
-                      ? t(
-                            "Perintah tidak dikirim. Periksa akses dan respons OLT.",
-                            "Command not sent. Check OLT access and response.",
-                        )
-                      : t(
-                            "Hasil belum terkonfirmasi. Periksa perangkat sebelum mengulangi tindakan.",
-                            "Result unconfirmed. Check the device before repeating this action.",
-                        );
+                    : t(
+                          "Hasil belum terkonfirmasi. Periksa perangkat sebelum mengulangi tindakan.",
+                          "Result unconfirmed. Check the device before repeating this action.",
+                      ));
     } finally {
         pending.value = false;
         emit("sending", false);
     }
     if (success) {
+        const sn = p.row.identity.serial;
         emit("done");
+        if (deleted) {
+            notify(
+                sn +
+                    t(
+                        " · Registrasi ONU di port ini telah dihapus.",
+                        " · ONU registration removed from this port.",
+                    ),
+            );
+            emit("deleted");
+            return;
+        }
+        if (a.key === "delete") {
+            notify(
+                sn +
+                    t(
+                        " · Penghapusan belum terverifikasi. Polling akan memeriksa ulang. Jangan kirim ulang.",
+                        " · Removal not yet verified. Polling will check again. Do not resend.",
+                    ),
+                "info",
+            );
+            return;
+        }
         notify(
             a.label +
                 " · " +
@@ -234,17 +262,43 @@ function chooseAfterFailure() {
 <style scoped>
 .device-buttons {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 8px;
 }
 .device-buttons button {
-    padding: 9px;
+    padding: 9px 5px;
     min-width: 0;
 }
-.control-box {
-    border-bottom: 1px solid var(--line);
-    padding: 2px 0 14px;
+@media (max-width: 540px) {
+    .device-buttons {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .buttons button {
+        flex: 1;
+    }
 }
+.verify-action {
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+}
+.verify-action p,
+small {
+    line-height: 1.5;
+}
+.verify-action h3 {
+    font-size: 17px;
+    margin: 0;
+}
+.verify-action input {
+    font-family: "IBM Plex Mono", monospace;
+}
+.verify-action label {
+    font-weight: 600;
+}
+.device-buttons button:not(:disabled):hover {
+    border-color: currentColor;
+}
+
 .enable {
     color: var(--green);
 }

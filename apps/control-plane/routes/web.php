@@ -3,6 +3,7 @@
 use App\Application\Commands\CheckOltAccess;
 use App\Application\Commands\ControlOnu;
 use App\Application\Commands\InspectOnu;
+use App\Application\Commands\InspectPort;
 use App\Application\Commands\ManageInventory;
 use App\Application\Commands\OltConnection;
 use App\Application\Commands\OltTerminal;
@@ -69,6 +70,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/t/{tenant}/reports/{format}', Reports::class)->whereUuid('tenant')->whereIn('format', ['preview', 'pdf', 'csv', 'xlsx'])->middleware('throttle:40,1');
     Route::post('/t/{tenant}/onus/{id}/control', ControlOnu::class)->whereUuid(['tenant', 'id'])->middleware('throttle:10,1');
     Route::post('/t/{tenant}/onus/{id}/inspect', InspectOnu::class)->whereUuid(['tenant', 'id'])->middleware('throttle:20,1');
+    Route::post('/t/{tenant}/olts/{olt}/ports/{port}/inspect', InspectPort::class)->whereUuid(['tenant', 'olt', 'port'])->middleware('throttle:12,1,port-inspect:');
     Route::patch('/t/{tenant}/onus/{id}/label', function (Request $request, string $tenant, string $id) {
         $inventory = new Inventory($request, $tenant);
         $inventory->detail($id);
@@ -104,6 +106,13 @@ Route::middleware('auth')->group(function () {
 
         return back(303);
     })->whereUuid('tenant')->middleware('throttle:10,1,network-polling:')->name('polling');
+
+    Route::get('/t/{tenant}/olts/{olt}/traffic', function (Request $request, string $tenant, string $olt) {
+        $data = $request->validate(['interface' => 'required|string|max:40', 'minutes' => 'required|integer|in:15,60,360,1440']);
+        $history = (new Inventory($request, $tenant))->traffic($olt, $data['interface'], (int) $data['minutes']);
+
+        return response()->json($history)->header('Cache-Control', 'private, no-store');
+    })->whereUuid(['tenant', 'olt']);
 
     Route::post('/t/{tenant}/olts/{olt}/registration-preview', [ProvisionOlt::class, 'previewRegistration'])
         ->whereUuid(['tenant', 'olt'])->middleware('throttle:60,1,registration-preview:');
@@ -200,6 +209,7 @@ Route::middleware('auth')->group(function () {
                 if ($section === 'uplinks') {
                     $snapshot = DB::table('olt_connections')->where('olt_id', $olt)->first(['uplinks', 'uplinks_at', 'paused', 'error']);
                     $connection->uplinks = collect(json_decode($snapshot->uplinks ?? '[]', true))
+                        ->map(fn ($port) => array_diff_key($port, ['traffic' => true]))
                         ->sortByDesc(fn ($port) => $port['link'] === 'up')->values()->all();
                     $connection->uplinks_at = $snapshot->uplinks_at ? Carbon::parse($snapshot->uplinks_at)->toIso8601String() : null;
                     $connection->paused = (bool) $snapshot->paused;

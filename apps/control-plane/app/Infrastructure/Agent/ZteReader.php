@@ -8,14 +8,36 @@ use Symfony\Component\Process\Process;
 
 class ZteReader
 {
-    public function inspect(object $row, int $portIndex): array
+    private function query(object $row, string $mode, array $input, int $timeout = 5): mixed
     {
-        $input = json_encode(['slot' => $row->slot, 'port' => $row->port, 'index' => $row->onu_index, 'serial' => $row->serial, 'portIndex' => $portIndex], JSON_THROW_ON_ERROR);
-        $process = new Process([storage_path('app/private/olt-entity'), $row->ip, (string) $row->udp, 'onu'], null,
-            ['KV_SNMP_COMMUNITY' => OltConnection::cipher()->decryptString($row->secret)], $input, 5);
+        $process = new Process([storage_path('app/private/olt-entity'), $row->ip, (string) $row->udp, $mode], null,
+            ['KV_SNMP_COMMUNITY' => OltConnection::cipher()->decryptString($row->secret)], json_encode($input, JSON_THROW_ON_ERROR), $timeout);
         $process->run();
 
-        return $process->isSuccessful() ? (json_decode($process->getOutput(), true) ?? []) : [];
+        return $process->isSuccessful() ? json_decode($process->getOutput(), true) : null;
+    }
+
+    private function target(object $row, int $portIndex): array
+    {
+        return ['slot' => $row->slot, 'port' => $row->port, 'index' => $row->onu_index, 'serial' => $row->serial, 'portIndex' => $portIndex];
+    }
+
+    public function inspect(object $row, int $portIndex): array
+    {
+        return $this->query($row, 'onu', $this->target($row, $portIndex)) ?? [];
+    }
+
+    public function deleted(object $row): bool
+    {
+        return $this->query($row, 'deleted', $this->target($row, 0)) === true;
+    }
+
+    public function inspectPort(object $port, array $rows): array
+    {
+        $index = (int) (json_decode($port->traffic ?? 'null', true)['index'] ?? 0);
+        $input = array_map(fn ($row) => $this->target($row, $index), $rows);
+
+        return $this->query($port, 'port', $input, 18) ?? [];
     }
 
     public function read(object $connection): array
@@ -54,6 +76,11 @@ class ZteReader
             $system = $result['system'];
             $titan = stripos($system['sys_descr'] ?? '', 'c600') !== false || str_contains($system['sys_object_id'] ?? '', '3902.1082.1001.600');
             $indices = array_column($result['ports'] ?? [], 'if_index');
+            foreach ($result['uplinks'] ?? [] as $uplink) {
+                if (count($indices) < 512 && ($uplink['index'] ?? 0) > 0) {
+                    $indices[] = $uplink['index'];
+                }
+            }
             $metrics = new Process([$entity, $connection->ip, (string) $connection->port, $titan ? 'c600' : 'c300'], null, $env, json_encode($indices), 30);
             try {
                 $metrics->run();

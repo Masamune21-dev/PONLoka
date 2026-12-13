@@ -53,7 +53,7 @@ class ZteProvision extends ZteLoginCheck
                     if ($backup && ! str_ends_with(rtrim(substr($body,-256)), '#')) {
                         continue;
                     }
-                    if (preg_match('/(?:^|[\r\n])\h*(?:%|error\b|failure\b|failed\b|invalid\b|denied\b|unknown command|incomplete command|ambiguous command)/i', $body)) {
+                    if (self::cliFailure($cmd, $body) !== null) {
                         throw new DomainException('cli');
                     }
                     if (preg_match("~(?:^|[\r\n])$host$expect#\\s*$~D", $body, $match)) {

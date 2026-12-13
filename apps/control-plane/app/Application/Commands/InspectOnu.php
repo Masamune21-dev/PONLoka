@@ -40,6 +40,11 @@ final class InspectOnu
         foreach (['id', 'revision', 'serial', 'site_id', 'ip', 'udp', 'inventory_revision', 'secret'] as $key) {
             abort_unless($current->$key === $row->$key, 409);
         }
+        return response()->json(self::reading($data))->header('Cache-Control', 'no-store');
+    }
+
+    public static function reading(array $data): array
+    {
         $online = $data['phase'] === 3;
         $raw = $data['rx'] ?? null;
         $rx = null;
@@ -55,11 +60,11 @@ final class InspectOnu
             }
         }
 
-        return response()->json([
+        return [
             'phase' => [0 => 'Logging', 1 => 'LOS', 2 => 'Sync MIB', 3 => 'Online', 4 => 'Dying gasp', 5 => 'Auth failed', 6 => 'Offline'][$data['phase']] ?? 'Unknown',
             'admin' => [1 => 'active', 2 => 'disabled'][$data['admin'] ?? 0] ?? null,
             'rx_dbm' => $rx,
             'observed_at' => now()->toIso8601String(),
-        ] + OltMeasurements::levels($online, $data['distance'] ?? null, $data['tx'] ?? null))->header('Cache-Control', 'no-store');
+        ] + OltMeasurements::levels($online, $data['distance'] ?? null, $data['tx'] ?? null);
     }
 }

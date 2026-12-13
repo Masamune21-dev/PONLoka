@@ -55,9 +55,14 @@ final class ControlOnu
             DB::table('onu_controls')->insert(['id' => $key, 'binding_id' => $row->id, 'actor_id' => $request->user()->id, 'action' => $action, 'status' => 'running', 'created_at' => now()]);
         });
         $verified = false;
+        $checking = false;
         try {
-            $verify = function () use ($request, $tenant, $id, $row, $profile, $action, &$verified) {
+            $verify = function () use ($request, $tenant, $id, $row, $profile, $action, &$verified, &$checking) {
+                $checking = true;
                 $live = $this->reader->inspect($row, 0);
+                if (! $live) {
+                    throw new \RuntimeException('SNMP verification unavailable');
+                }
                 if (($live['serial'] ?? null) !== $row->serial || ! is_int($live['phase'] ?? null)) {
                     return false;
                 }
@@ -81,9 +86,37 @@ final class ControlOnu
             };
             $status = $this->driver->send($row, $profile, $action, $verify);
         } catch (\Throwable) {
-            $status = $verified ? 'unknown' : 'unavailable';
+            $status = $verified ? 'unknown' : ($checking ? 'verify_failed' : 'unavailable');
         }
         DB::table('onu_controls')->where('id', $key)->update(['status' => $status, 'finished_at' => now()]);
+
+        if ($action === 'delete' && $status === 'sent') {
+            try {
+                if ($this->reader->deleted($row)) {
+                    $status = DB::transaction(function () use ($key, $row, $request, $tenant, $id) {
+                        DB::table('olts')->where('id', $row->olt_id)->lockForUpdate()->firstOrFail();
+                        $control = DB::table('onu_controls')->where('id', $key)->lockForUpdate()->firstOrFail();
+                        if ($control->status !== 'sent') {
+                            return $control->status;
+                        }
+                        $current = $this->targets->target($request, $tenant, $id);
+                        foreach (['id', 'revision', 'serial', 'olt_id', 'slot', 'port', 'onu_index', 'ip', 'udp', 'inventory_revision', 'secret'] as $field) {
+                            if ($current->$field !== $row->$field) {
+                                return 'sent';
+                            }
+                        }
+                        ReconcileOnu::confirmDeletion($row->id, $key, $control->actor_id);
+
+                        return 'confirmed';
+                    });
+                }
+            } catch (\Throwable) {
+                // Never retry the write. A later full poll can confirm this binding.
+            }
+            if ($status === 'confirmed') {
+                return response()->json(['status' => 'confirmed']);
+            }
+        }
 
         return response()->json(['status' => $status], $status === 'sent' ? 202 : ($status === 'mismatch' ? 409 : 502));
     }

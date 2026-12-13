@@ -1,13 +1,13 @@
 @import "tailwindcss";
 :root {
     color-scheme: light;
-    --bg: #f5f7f9;
+    --bg: #f3f6fa;
     --paper: #fff;
     --alt: #eef2f6;
     --border: #d3dae2;
     --text: #172331;
     --muted: #4a5968;
-    --accent: #046784;
+    --accent: #006786;
     --on: #fff;
     --green: #166534;
     --amber: #854d0e;
@@ -44,7 +44,7 @@
     }
 }
 :root {
-    --ink: #0c172c;
+    --ink: #0b1a30;
     --teal: #109a82;
     --line: color-mix(in srgb, var(--border) 76%, var(--paper));
     --soft: color-mix(in srgb, var(--accent) 8%, var(--paper));
@@ -135,6 +135,7 @@ button:disabled {
     background: var(--paper);
     border: 1px solid var(--line);
     border-radius: var(--panel-radius, 12px);
+    box-shadow: 0 2px 4px #0c244005;
     min-width: 0;
     overflow: hidden;
 }
@@ -912,12 +913,16 @@ th {
 }
 .kpi svg {
     color: var(--tone);
-    width: 22px;
-    height: 22px;
+    box-sizing: content-box;
+    width: 19px;
+    height: 19px;
+    background: color-mix(in srgb, var(--tone) 9%, var(--paper));
+    padding: 9px;
+    border-radius: 10px;
 }
 .dashboard {
     display: grid;
-    grid-template-columns: 1.2fr 1.06fr 1fr;
+    grid-template-columns: minmax(0, 1.85fr) minmax(340px, 1fr);
     gap: var(--card-gap);
 }
 .dashboard .panel {
@@ -985,17 +990,6 @@ th {
     align-content: center;
 }
 @media (max-width: 1319px) {
-    .dashboard {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .attention {
-        grid-column: 1/-1;
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .attention .panel-title {
-        grid-column: 1/-1;
-    }
     th,
     td {
         padding: 11px 12px;
@@ -1052,6 +1046,8 @@ th {
         font-size: 13px;
     }
     .kpi svg {
+        background: none;
+        padding: 0;
         position: absolute;
         top: 12px;
         right: 10px;
@@ -1612,8 +1608,6 @@ progress{width:100%;height:6px;border-radius:8px;overflow:hidden;border:0;appear
 progress::-webkit-progress-bar{background:transparent}
 progress::-webkit-progress-value{background:var(--bar,#15af99);border-radius:8px}
 progress::-moz-progress-bar{background:var(--bar,#15af99)}
-.dashboard{grid-template-columns:repeat(2,minmax(0,1fr))}
-.dashboard .attention{grid-column:auto;display:block;max-height:none}
 .focus-grid{display:grid;gap:var(--card-gap);padding:0 var(--card-gap) var(--card-gap);grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr))}
 .focus-grid a{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;padding:12px;background:var(--bg);border-radius:8px;border:1px solid transparent;font-size:13px}
 .focus-grid a:hover{border-color:var(--accent);text-decoration:none}
@@ -1621,14 +1615,9 @@ progress::-moz-progress-bar{background:var(--bar,#15af99)}
 .focus-grid small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .focus-grid span{font-size:12px;font-weight:600}
 @media(min-width:1320px){
-.dashboard{grid-template-columns:repeat(3,minmax(0,1fr))}
-.dashboard .focus-ports{grid-column:1/-1;grid-row:2}
-.dashboard .attention{grid-column:3;grid-row:1;max-height:310px}
-.dashboard .health{grid-column:2}
 .focus-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media(max-width:760px){
-.dashboard{grid-template-columns:minmax(0,1fr)}
 .focus-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .focus-grid a{padding:9px;font-size:12px}
 .focus-grid span{font-size:11px}
@@ -1641,7 +1630,6 @@ progress::-moz-progress-bar{background:var(--bar,#15af99)}
  .focus-grid:has(>a:nth-child(6)){grid-template-columns:repeat(6,minmax(0,1fr))}
 }
 @media(min-width:761px) and (max-width:1319px){
- .dashboard .focus-ports,.dashboard .attention{grid-column:1/-1}
  .focus-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
  .focus-grid:has(>a:nth-child(4):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
 }

@@ -20,6 +20,7 @@ import RxBadge from "./RxBadge.vue";
 import { notify } from "./feedback";
 import ServiceProfiles from "./ServiceProfiles.vue";
 import UnconfiguredOnus from "./UnconfiguredOnus.vue";
+import TrafficChart from "./TrafficChart.vue";
 import PonTraffic from "./PonTraffic.vue";
 import OltCards from "./OltCards.vue";
 import OltSummary from "./OltSummary.vue";
@@ -35,10 +36,18 @@ import OnuLabel, { type Identity } from "./OnuLabel.vue";
 import QuickSearch from "./QuickSearch.vue";
 import PollTrend from "./PollTrend.vue";
 import AlarmCenter, { type Incident } from "./AlarmCenter.vue";
+import PortLive from "./PortLive.vue";
 import PonPorts, { type Port } from "./PonPorts.vue";
 import OnuHistory, { type HistoryData } from "./OnuHistory.vue";
 import { rxThresholds } from "./rx";
-import { provide, computed, ref, onUnmounted, watch } from "vue";
+import {
+    defineAsyncComponent,
+    provide,
+    computed,
+    ref,
+    onUnmounted,
+    watch,
+} from "vue";
 import LabAgents, { type LabAgent } from "./LabAgents.vue";
 import Brand from "./Brand.vue";
 import OnuWarnings, { type DuplicateGroup } from "./OnuWarnings.vue";
@@ -247,6 +256,16 @@ const breakdown = computed(() =>
 const incidents = computed(() =>
     p.olts.filter((o) => o.los).sort((a, b) => b.los - a.los),
 );
+const affectedPorts = computed(() =>
+    incidents.value.length === 1
+        ? p.ports
+              .filter(
+                  (port) =>
+                      port.olt_id === incidents.value[0].id && port.los > 0,
+              )
+              .sort((a, b) => b.los - a.los)
+        : [],
+);
 const percentage = computed(() =>
     p.summary.total
         ? new Intl.NumberFormat(en.value ? "en" : "id", {
@@ -359,6 +378,83 @@ const canManage = computed(() =>
     p.managedSites.some((site) => site.id === device.value?.site_id),
 );
 const pon = computed(() => p.ports.find((o) => o.id === p.ponId));
+const livePort = computed(
+    () =>
+        (!p.detail &&
+            (pon.value ||
+                (p.view === "onus" &&
+                    p.ports.find((item) => item.id === p.filters.port_id)))) ||
+        undefined,
+);
+const live = ref<InstanceType<typeof PortLive>>();
+const liveStats = computed(() => {
+    const snapshot = live.value;
+    if (!snapshot?.at || p.view !== "onus") return null;
+    return {
+        online: snapshot.online,
+        total: snapshot.rows.length,
+        los: snapshot.rows.filter((r) => r.reading?.phase === "LOS").length,
+        at: snapshot.at,
+    };
+});
+watch(
+    () => p.olts.find((o) => o.id === livePort.value?.olt_id)?.last_success_at,
+    (at) => {
+        const snapshot = live.value;
+        if (
+            at &&
+            snapshot?.at &&
+            !snapshot.auto &&
+            !snapshot.busy &&
+            Date.parse(at) > Date.parse(snapshot.at)
+        )
+            snapshot.reset();
+    },
+);
+const liveRows = computed(() => {
+    const snapshot = live.value;
+    const data = p.page?.data ?? [];
+    if (!snapshot?.at || !livePort.value) return data;
+    const port = livePort.value;
+    const samples = new Map(snapshot.rows.map((row) => [row.index, row]));
+    return data.map((row) => {
+        const address = row.binding.address;
+        const sample = samples.get(address.onu_index);
+        if (
+            port.olt_id !== row.binding.olt_id ||
+            port.slot !== address.slot ||
+            port.port !== address.port ||
+            sample?.serial !== row.identity.serial
+        )
+            return row;
+        const reading = sample.reading;
+        const oper =
+            reading?.phase.toLowerCase().replace(" ", "_") ?? "unknown";
+        return {
+            ...row,
+            state: {
+                ...row.state,
+                oper: states.value[oper] ? oper : "other",
+                observed_at: reading ? snapshot.at : null,
+            },
+            diagnostics: {
+                ...row.diagnostics,
+                admin_state: reading?.admin ?? null,
+                phase: reading?.phase ?? null,
+            },
+            optical: {
+                distance_m: reading?.distance_m ?? null,
+                onu_rx_dbm: reading?.rx_dbm ?? null,
+                onu_tx_dbm: reading?.tx_dbm ?? null,
+            },
+        };
+    });
+});
+function deleted() {
+    live.value?.reset();
+    if (p.detail) router.visit(url(p.filters), { replace: true });
+    else router.reload();
+}
 const devicePath = computed(() => root + "/olts/" + p.deviceId);
 const portPath = computed(() => devicePath.value + "/ports");
 const deviceTabs = computed(() => [
@@ -731,6 +827,25 @@ const focusPorts = computed(() =>
         )
         .slice(0, 6),
 );
+const TrafficPicker = defineAsyncComponent(() => import("./TrafficPicker.vue"));
+const chosenPort = ref("");
+const monitored = computed(
+    () =>
+        p.ports.find((port) => port.id === chosenPort.value) ??
+        p.ports.find(
+            (port) =>
+                port.traffic?.down_mbps != null ||
+                port.traffic?.up_mbps != null,
+        ) ??
+        p.ports[0],
+);
+watch(
+    monitored,
+    (port) => {
+        if (p.view === "overview" && port) chosenPort.value = port.id;
+    },
+    { immediate: true },
+);
 const stats = computed(() => [
     {
         label: "Total OLT",
@@ -748,7 +863,7 @@ const stats = computed(() => [
         href: url(),
         icon: Router,
         tone: "blue",
-        note: t("Semua status", "All states"),
+        note: p.ports.length + t(" port PON", " PON ports"),
     },
     {
         label: "ONU online",
@@ -763,7 +878,7 @@ const stats = computed(() => [
         value: p.alarmCount,
         href: root + "/alarms",
         icon: Bell,
-        tone: "red",
+        tone: p.alarmCount ? "red" : "green",
         note: t("LOS terkonfirmasi", "Confirmed LOS"),
     },
 ]);
@@ -808,6 +923,7 @@ const ring = computed(() => {
         <OnuActions
             v-if="view === 'onus'"
             ref="actions"
+            @deleted="deleted"
             :root="root"
             :en="en"
             :states="states"
@@ -1050,8 +1166,26 @@ const ring = computed(() => {
                         >
                             <Ellipsis />{{ t("Aksi ONU", "ONU actions") }}
                         </button>
+                        <PortLive
+                            ref="live"
+                            :inline="view === 'onus'"
+                            v-if="
+                                livePort && readOlts.includes(livePort.olt_id)
+                            "
+                            :key="view + livePort.id"
+                            :root="root"
+                            :en="en"
+                            :port="livePort"
+                        />
                         <button
-                            v-if="!['settings', 'guide'].includes(view)"
+                            v-if="
+                                !['settings', 'guide'].includes(view) &&
+                                !(
+                                    view === 'onus' &&
+                                    livePort &&
+                                    readOlts.includes(livePort.olt_id)
+                                )
+                            "
                             :disabled="refreshing"
                             @click="refresh"
                             :aria-label="t('Muat ulang', 'Reload')"
@@ -1146,35 +1280,40 @@ const ring = computed(() => {
                         <small>{{
                             pon ? "Total ONU" : "Port PON"
                         }}</small><strong>{{
-                            pon ? pon.total : ports.length
+                            pon ? (liveStats?.total ?? pon.total) : ports.length
                         }}</strong
                         ><PonTraffic :en="en" v-if="pon" :port="pon" />
                     </div>
                     <div>
                         <small>ONU online</small
                         ><strong class="online"
-                            >{{ (pon ?? device).online }} /
-                            {{ (pon ?? device).total }}</strong
+                            >{{ (liveStats ?? pon ?? device).online }} /
+                            {{ (liveStats ?? pon ?? device).total }}</strong
                         >
                     </div>
                     <div>
                         <small>LOS</small
-                        ><strong :class="{ bad: (pon ?? device).los }">{{
-                            (pon ?? device).los
-                        }}</strong>
+                        ><strong
+                            :class="{ bad: (liveStats ?? pon ?? device).los }"
+                            >{{ (liveStats ?? pon ?? device).los }}</strong
+                        >
                     </div>
                     <div>
                         <small>{{ t("Usia data", "Data age") }}</small><strong
                             :class="{
                                 warn:
                                     !device.inventory_only &&
-                                    seconds(device.last_success_at) >
-                                        staleAfter(device.id),
+                                    seconds(
+                                        liveStats?.at ?? device.last_success_at,
+                                    ) > staleAfter(device.id),
                             }"
                             >{{
                                 device.inventory_only
                                     ? t("Tanpa agen", "No agent")
-                                    : age(device.last_success_at)
+                                    : age(
+                                          liveStats?.at ??
+                                              device.last_success_at,
+                                      )
                             }}</strong
                         >
                     </div>
@@ -1196,107 +1335,123 @@ const ring = computed(() => {
                     :href="portPath + '/' + pon.id"
                     >← Detail PON {{ pon.slot }}/{{ pon.port }}</Link
                 >
-                <section v-if="pon && view === 'olts'" class="panel work">
-                    <div class="work-actions">
-                        <h2>
-                            <Cable />gpon-olt_1/{{ pon.slot }}/{{ pon.port }}
-                        </h2>
-                        <Link class="back" :href="url()">
-                            {{ t("Daftar ONU", "ONU list") }}
-                            <ChevronRight aria-hidden="true" /></Link
-                        ><Link
-                            v-if="readOlts.includes(pon.olt_id)"
-                            :href="
-                                devicePath +
-                                '/unconfigured?register=1&pon=' +
-                                pon.slot +
-                                '/' +
-                                pon.port
-                            "
-                            class="inline-action"
-                            ><UserPlus aria-hidden="true" />Register ONU</Link
+                <template v-if="pon && view === 'olts'">
+                    <section class="panel work">
+                        <div class="work-actions">
+                            <h2>
+                                <Cable />gpon-olt_1/{{ pon.slot }}/{{
+                                    pon.port
+                                }}
+                            </h2>
+                            <Link class="back" :href="url()">
+                                {{ t("Daftar ONU", "ONU list") }}
+                                <ChevronRight aria-hidden="true" /></Link
+                            ><Link
+                                v-if="readOlts.includes(pon.olt_id)"
+                                :href="
+                                    devicePath +
+                                    '/unconfigured?register=1&pon=' +
+                                    pon.slot +
+                                    '/' +
+                                    pon.port
+                                "
+                                class="inline-action"
+                                ><UserPlus aria-hidden="true" />Register
+                                ONU</Link
+                            >
+                        </div>
+                        <div class="work-grid port-metrics">
+                            <div>
+                                <small>Link</small
+                                ><strong
+                                    :class="
+                                        pon.oper === 'up' ? 'online' : 'warn'
+                                    "
+                                    >{{ pon.oper.toUpperCase() }}</strong
+                                >
+                            </div>
+                            <div>
+                                <small>{{
+                                    t("Deskripsi", "Description")
+                                }}</small><strong>{{
+                                    pon.description || "—"
+                                }}</strong>
+                            </div>
+                            <div>
+                                <small>RX min / max</small
+                                ><strong
+                                    >{{ pon.min_rx ?? "—" }} /
+                                    {{ pon.max_rx ?? "—" }} dBm</strong
+                                >
+                            </div>
+                            <div>
+                                <small>{{
+                                    t("Sampel RX", "RX samples")
+                                }}</small><strong
+                                    >{{ pon.rx_count }} ONU</strong
+                                >
+                            </div>
+                            <div>
+                                <small>Traffic</small
+                                ><PonTraffic
+                                    :en="en"
+                                    v-if="pon.traffic"
+                                    :port="pon"
+                                /><strong v-else>—</strong>
+                            </div>
+                            <div>
+                                <small>{{
+                                    t("Terakhir dibaca", "Last read")
+                                }}</small><strong>{{
+                                    pon.link_observed_at
+                                        ? wibStamp(pon.link_observed_at, en)
+                                        : "—"
+                                }}</strong>
+                            </div>
+                        </div>
+                        <OpticalModule
+                            :key="pon.id"
+                            :url="devicePath"
+                            :port="pon.id"
+                            :name="'gpon-olt_1/' + pon.slot + '/' + pon.port"
+                            :en="en"
+                            :enabled="!!cli"
+                        />
+                        <div class="work-actions">
+                            <Link :href="url({ status: 'online' })"
+                                >{{ pon.online }} Online</Link
+                            ><Link :href="url({ status: 'los' })"
+                                >{{ pon.los }} LOS</Link
+                            ><Link :href="url({ status: 'dying_gasp' })"
+                                >{{ pon.dying_gasp }} Dying gasp</Link
+                            >
+                            <button
+                                v-if="canManage"
+                                @click="editor?.open(device, pon)"
+                            >
+                                {{ t("Edit deskripsi", "Edit description") }}
+                            </button>
+                        </div>
+                        <div
+                            v-for="c in copies.filter((c) =>
+                                c.target.includes(
+                                    '@' + pon!.slot + '/' + pon!.port + '/',
+                                ),
+                            )"
+                            :key="c.target"
                         >
-                    </div>
-                    <div class="work-grid port-metrics">
-                        <div>
-                            <small>Link</small
-                            ><strong
-                                :class="pon.oper === 'up' ? 'online' : 'warn'"
-                                >{{ pon.oper.toUpperCase() }}</strong
-                            >
+                            <b>{{ t("Salinan", "Copy") }}</b> · {{ c.target }} ·
+                            {{ c.status }}
                         </div>
-                        <div>
-                            <small>{{
-                                t("Deskripsi", "Description")
-                            }}</small><strong>{{
-                                pon.description || "—"
-                            }}</strong>
-                        </div>
-                        <div>
-                            <small>RX min / max</small
-                            ><strong
-                                >{{ pon.min_rx ?? "—" }} /
-                                {{ pon.max_rx ?? "—" }} dBm</strong
-                            >
-                        </div>
-                        <div>
-                            <small>{{
-                                t("Sampel RX", "RX samples")
-                            }}</small><strong>{{ pon.rx_count }} ONU</strong>
-                        </div>
-                        <div>
-                            <small>Traffic</small
-                            ><PonTraffic
-                                :en="en"
-                                v-if="pon.traffic"
-                                :port="pon"
-                            /><strong v-else>—</strong>
-                        </div>
-                        <div>
-                            <small>{{
-                                t("Terakhir dibaca", "Last read")
-                            }}</small><strong>{{
-                                pon.link_observed_at
-                                    ? wibStamp(pon.link_observed_at, en)
-                                    : "—"
-                            }}</strong>
-                        </div>
-                    </div>
-                    <OpticalModule
-                        :key="pon.id"
+                    </section>
+                    <TrafficChart
                         :url="devicePath"
                         :port="pon.id"
-                        :name="'gpon-olt_1/' + pon.slot + '/' + pon.port"
+                        :name="'PON ' + pon.slot + '/' + pon.port"
                         :en="en"
-                        :enabled="!!cli"
+                        :refresh="pon.link_observed_at"
                     />
-                    <div class="work-actions">
-                        <Link :href="url({ status: 'online' })"
-                            >{{ pon.online }} Online</Link
-                        ><Link :href="url({ status: 'los' })"
-                            >{{ pon.los }} LOS</Link
-                        ><Link :href="url({ status: 'dying_gasp' })"
-                            >{{ pon.dying_gasp }} Dying gasp</Link
-                        >
-                        <button
-                            v-if="canManage"
-                            @click="editor?.open(device, pon)"
-                        >
-                            {{ t("Edit deskripsi", "Edit description") }}
-                        </button>
-                    </div>
-                    <div
-                        v-for="c in copies.filter((c) =>
-                            c.target.includes(
-                                '@' + pon!.slot + '/' + pon!.port + '/',
-                            ),
-                        )"
-                        :key="c.target"
-                    >
-                        <b>{{ t("Salinan", "Copy") }}</b> · {{ c.target }} ·
-                        {{ c.status }}
-                    </div>
-                </section>
+                </template>
                 <RegisterOnu
                     v-else-if="
                         connection &&
@@ -1487,46 +1642,170 @@ const ring = computed(() => {
                                 <component :is="stat.icon" aria-hidden="true"
                             /></Link>
                         </div>
-                        <div class="dashboard">
-                            <PollTrend
-                                :jobs="operations ?? []"
+                        <div
+                            class="dashboard"
+                            :class="{ 'has-traffic': monitored }"
+                        >
+                            <TrafficChart
+                                v-if="monitored"
+                                :url="root + '/olts/' + monitored.olt_id"
+                                :name="
+                                    'PON ' +
+                                    monitored.slot +
+                                    '/' +
+                                    monitored.port
+                                "
+                                :port="monitored.id"
                                 :en="en"
-                                :root="root"
-                            />
-                            <section class="panel health">
-                                <div class="panel-title">
-                                    <h2>
-                                        <ChartPie />{{
-                                            t("Status ONU", "ONU status")
-                                        }}
-                                    </h2>
-                                    <Link :href="url()">{{
-                                        t("Semua ONU", "All ONUs")
-                                    }}</Link>
-                                </div>
-                                <div class="donut-wrap">
-                                    <div
-                                        class="donut"
-                                        :style="{ background: ring }"
-                                    >
-                                        <div>
-                                            <strong>{{
-                                                percentage
-                                            }}</strong><small>Online</small>
+                                :refresh="monitored.link_observed_at"
+                            >
+                                <template #selector>
+                                    <div class="port-choice">
+                                        <TrafficPicker
+                                            v-if="ports.length > 1"
+                                            :ports="ports"
+                                            :selected="monitored"
+                                            :en="en"
+                                            @choose="chosenPort = $event"
+                                        />
+                                        <strong v-else
+                                            >{{ monitored.olt }} · PON
+                                            {{ monitored.slot }}/{{
+                                                monitored.port
+                                            }}</strong
+                                        >
+                                        <Link
+                                            :href="
+                                                root +
+                                                '/olts/' +
+                                                monitored.olt_id +
+                                                '/ports/' +
+                                                monitored.id
+                                            "
+                                            >{{
+                                                t(
+                                                    "Detail port",
+                                                    "Port details",
+                                                )
+                                            }}<ChevronRight
+                                        /></Link>
+                                    </div> </template
+                            ></TrafficChart>
+                            <div class="network-status">
+                                <section class="panel health">
+                                    <div class="panel-title">
+                                        <h2>
+                                            <ChartPie />{{
+                                                t("Status ONU", "ONU status")
+                                            }}
+                                        </h2>
+                                        <Link :href="url()">{{
+                                            t("Semua ONU", "All ONUs")
+                                        }}</Link>
+                                    </div>
+                                    <div class="donut-wrap">
+                                        <div
+                                            class="donut"
+                                            :style="{ background: ring }"
+                                        >
+                                            <div>
+                                                <strong>{{
+                                                    percentage
+                                                }}</strong><small>Online</small>
+                                            </div>
+                                        </div>
+                                        <div class="legend">
+                                            <Link
+                                                v-for="item in breakdown"
+                                                :key="item.key"
+                                                :href="
+                                                    url({ status: item.key })
+                                                "
+                                                ><i :class="item.key"></i
+                                                >{{ item.label }}
+                                                <b>{{ item.count }}</b></Link
+                                            >
                                         </div>
                                     </div>
-                                    <div class="legend">
-                                        <Link
-                                            v-for="item in breakdown"
-                                            :key="item.key"
-                                            :href="url({ status: item.key })"
-                                            ><i :class="item.key"></i
-                                            >{{ item.label }}
-                                            <b>{{ item.count }}</b></Link
+                                </section>
+                                <section class="panel attention">
+                                    <div class="panel-title">
+                                        <h2>
+                                            <TriangleAlert
+                                                v-if="incidents.length"
+                                            /><CircleCheck
+                                                v-else
+                                                class="online"
+                                            />
+                                            {{
+                                                t(
+                                                    "Gangguan LOS",
+                                                    "LOS incidents",
+                                                )
+                                            }}
+                                        </h2>
+                                        <span
+                                            v-if="incidents.length"
+                                            class="bad"
+                                            >{{ summary.counts.los }} ONU
+                                            LOS</span
                                         >
                                     </div>
-                                </div>
-                            </section>
+                                    <Link
+                                        class="issue"
+                                        v-for="o in incidents"
+                                        :key="o.id"
+                                        :href="
+                                            url({ olt_id: o.id, status: 'los' })
+                                        "
+                                    >
+                                        <Server />
+                                        <div>
+                                            <b>{{ o.name }}</b><small
+                                                >{{ o.site }} · {{ o.vendor }}
+                                                {{ o.model }}</small
+                                            >
+                                        </div>
+                                        <span>{{ o.los }} LOS</span
+                                        ><ChevronRight
+                                    /></Link>
+                                    <div
+                                        v-if="affectedPorts.length"
+                                        class="affected"
+                                    >
+                                        <Link
+                                            v-for="port in affectedPorts"
+                                            :key="port.id"
+                                            :href="
+                                                url({
+                                                    olt_id: port.olt_id,
+                                                    port_id: port.id,
+                                                    status: 'los',
+                                                })
+                                            "
+                                            :aria-label="
+                                                'PON ' +
+                                                port.slot +
+                                                '/' +
+                                                port.port +
+                                                ' · ' +
+                                                port.los +
+                                                ' ONU LOS'
+                                            "
+                                            >PON {{ port.slot }}/{{ port.port }}
+                                            <b>{{ port.los }}</b></Link
+                                        >
+                                    </div>
+                                    <p v-if="!incidents.length">
+                                        {{
+                                            t(
+                                                "Tidak ada ONU berstatus LOS.",
+                                                "No ONUs reporting LOS.",
+                                            )
+                                        }}
+                                    </p>
+                                </section>
+                            </div>
                             <section
                                 v-if="focusPorts.length"
                                 class="panel focus-ports"
@@ -1573,44 +1852,11 @@ const ring = computed(() => {
                                     </Link>
                                 </div>
                             </section>
-                            <section class="panel attention">
-                                <div class="panel-title">
-                                    <h2>
-                                        {{
-                                            t(
-                                                "Perlu diperiksa",
-                                                "Needs attention",
-                                            )
-                                        }}
-                                    </h2>
-                                    <span class="bad"
-                                        >{{ summary.counts.los }} ONU LOS</span
-                                    >
-                                </div>
-                                <Link
-                                    class="issue"
-                                    v-for="o in incidents"
-                                    :key="o.id"
-                                    :href="url({ olt_id: o.id, status: 'los' })"
-                                >
-                                    <TriangleAlert class="bad" />
-                                    <div>
-                                        <b>{{ o.name }}</b><small
-                                            >{{ o.site }} · {{ o.vendor }}
-                                            {{ o.model }}</small
-                                        >
-                                    </div>
-                                    <span>{{ o.los }} LOS</span><ChevronRight
-                                /></Link>
-                                <p v-if="!incidents.length">
-                                    {{
-                                        t(
-                                            "Tidak ada ONU berstatus LOS.",
-                                            "No ONUs reporting LOS.",
-                                        )
-                                    }}
-                                </p>
-                            </section>
+                            <PollTrend
+                                :jobs="operations ?? []"
+                                :en="en"
+                                :root="root"
+                            />
                         </div>
                         <div class="notice warn" v-if="stale.length">
                             <Clock3 />
@@ -1963,6 +2209,36 @@ const ring = computed(() => {
                     </div>
                 </template>
                 <template v-else-if="page">
+                    <div
+                        class="snmp-result panel"
+                        v-if="live && (live.at || live.busy || live.error)"
+                    >
+                        <span role="status" aria-live="polite">{{
+                            live.busy
+                                ? t("Membaca SNMP…", "Reading SNMP…")
+                                : live.error ||
+                                  "SNMP · " +
+                                      wibStamp(live.at, en) +
+                                      " · " +
+                                      live.online +
+                                      " / " +
+                                      live.rows.length +
+                                      " online"
+                        }}</span>
+                        <label v-if="live.at"
+                            ><input type="checkbox" v-model="live.auto" />{{
+                                t("Otomatis 15 dtk", "Auto 15 sec")
+                            }}</label
+                        >
+                        <button type="button" @click="live.reset()">
+                            {{
+                                t(
+                                    "Kembali ke data polling",
+                                    "Back to polling data",
+                                )
+                            }}
+                        </button>
+                    </div>
                     <form
                         class="filter panel"
                         @submit.prevent="search"
@@ -2306,7 +2582,7 @@ const ring = computed(() => {
                             </thead>
                             <tbody>
                                 <tr
-                                    v-for="r in page.data"
+                                    v-for="r in liveRows"
                                     :key="r.id"
                                     :class="{ picked: picked.has(r.id) }"
                                 >
@@ -2580,3 +2856,192 @@ const ring = computed(() => {
         </div>
     </div>
 </template>
+<style scoped>
+.snmp-result {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 16px;
+    padding: 10px var(--inset);
+    font-size: 13px;
+}
+.snmp-result span {
+    margin-right: auto;
+    font-variant-numeric: tabular-nums;
+}
+.snmp-result label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    min-height: 44px;
+}
+.snmp-result input {
+    width: 16px;
+    height: 16px;
+    min-height: 0;
+    accent-color: var(--accent);
+}
+
+@media (max-width: 760px) {
+    .heading:has(.live-trigger) {
+        flex-wrap: wrap;
+    }
+    .heading:has(.live-trigger) .heading-actions {
+        flex-wrap: wrap;
+        max-width: 100%;
+    }
+}
+
+.network-status {
+    display: grid;
+    grid-template-rows: minmax(auto, 1.15fr) minmax(145px, 1fr);
+    gap: var(--card-gap);
+    min-width: 0;
+}
+.network-status .health {
+    display: grid;
+    grid-template-rows: auto 1fr;
+}
+.health .legend a {
+    padding: 6px 0;
+    align-items: center;
+    color: var(--muted);
+}
+.health .legend a:hover {
+    color: var(--accent);
+}
+.health .legend b {
+    color: var(--text);
+}
+.health .donut-wrap {
+    padding: 6px var(--inset) 22px;
+}
+.network-status .attention {
+    max-height: 280px;
+    overflow: auto;
+}
+.attention .panel-title {
+    border-bottom: 1px solid var(--line);
+}
+.attention .issue:first-of-type {
+    border: 0;
+}
+.attention .issue div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.attention .issue {
+    margin-inline: var(--inset);
+}
+.affected {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 0 var(--inset) var(--inset);
+    gap: 8px;
+}
+.affected a {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    background: var(--bg);
+    border-radius: 6px;
+    padding: 6px 9px;
+}
+.affected b {
+    color: var(--red);
+}
+@media (max-width: 760px) {
+    .affected a {
+        min-height: 44px;
+    }
+}
+.port-choice,
+.port-choice a {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.port-choice {
+    font-size: 13px;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.port-choice strong {
+    overflow-wrap: anywhere;
+}
+.port-choice a {
+    flex: none;
+}
+.port-choice a svg {
+    width: 15px;
+}
+.focus-ports .focus-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(178px, 100%), 1fr));
+    gap: 10px;
+    padding: 0 var(--inset) var(--inset);
+}
+.focus-grid a {
+    border-color: var(--line);
+    background: var(--paper);
+    grid-template-columns: minmax(0, 1fr) auto;
+}
+.focus-grid a:hover {
+    background: var(--soft);
+    border-color: var(--accent);
+}
+.focus-grid a small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.focus-grid a progress {
+    height: 5px;
+}
+@media (min-width: 761px) {
+    .dashboard:not(.has-traffic) .network-status {
+        grid-column: 1/-1;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto;
+    }
+    .dashboard:not(.has-traffic) .trend,
+    .dashboard:not(:has(.focus-ports)) .trend {
+        grid-column: 1/-1;
+    }
+}
+@media (max-width: 1199px) {
+    .dashboard {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .network-status {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto;
+    }
+}
+@media (max-width: 760px) {
+    .network-status {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .port-choice {
+        flex-wrap: nowrap;
+        gap: 6px;
+    }
+    .port-choice a svg {
+        display: none;
+    }
+    .port-choice strong {
+        min-width: 0;
+    }
+    .port-choice a,
+    .health .legend a {
+        min-height: 44px;
+    }
+    .focus-ports .focus-grid {
+        grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+    }
+    .health .donut-wrap {
+        flex-wrap: wrap;
+    }
+}
+</style>

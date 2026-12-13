@@ -3,6 +3,7 @@ import { computed, ref, onBeforeUnmount, watch } from "vue";
 import { router } from "@inertiajs/vue3";
 import { Copy, Trash2, X } from "@lucide/vue";
 import axios from "axios";
+import { controlFailure } from "./controlFailure";
 import type { Onu } from "./Network.vue";
 import type { Port } from "./PonPorts.vue";
 const p = defineProps<{
@@ -47,6 +48,7 @@ const busy = ref(false);
 const finished = ref(false);
 const error = ref("");
 const sent = ref(0);
+const confirmed = ref<number[]>([]);
 const progress = ref("");
 let stopped = false;
 let lookup: AbortController | undefined;
@@ -69,6 +71,7 @@ function open(a: "copy" | "delete") {
     phrase.value = "";
     finished.value = false;
     sent.value = 0;
+    confirmed.value = [];
     error.value = "";
     progress.value = "";
     stopped = false;
@@ -81,8 +84,7 @@ function close() {
     if (finished.value) {
         const completed = p.rows.slice(0, sent.value);
         completed.forEach((r) => emit("sent", r.id));
-        if (completed.length)
-            router.reload({ only: ["page", "ports", "onuControls"] });
+        if (completed.length) router.reload();
     }
 }
 async function availability() {
@@ -172,7 +174,9 @@ async function run() {
                     const response = await axios.post(p.root + endpoint, body, {
                         timeout: 45000,
                     });
-                    if (response.data.status !== "sent") throw Error();
+                    if (!copying.value && response.data.status === "confirmed")
+                        confirmed.value.push(i);
+                    else if (response.data.status !== "sent") throw Error();
                     sent.value++;
                     break;
                 } catch (e) {
@@ -196,20 +200,24 @@ async function run() {
                     error.value =
                         serial +
                         " · " +
-                        (res?.status === 409 && res.data?.reason !== "unknown"
-                            ? t(
-                                  "Konflik data atau konfigurasi. Periksa ONU dan port tujuan.",
-                                  "Conflict. Check the ONU and destination.",
-                              )
-                            : res?.status === 403 || res?.status === 404
-                              ? t(
-                                    "Periksa izin dan penempatan ONU.",
-                                    "Check access and ONU placement.",
-                                )
-                              : t(
-                                    "Hasil belum pasti. Periksa OLT sebelum mencoba lagi.",
-                                    "Unconfirmed. Check the OLT before retrying.",
-                                ));
+                        ((!copying.value
+                            ? controlFailure(res?.data?.status, p.en)
+                            : undefined) ??
+                            (res?.status === 409 &&
+                            res.data?.reason !== "unknown"
+                                ? t(
+                                      "Konflik data atau konfigurasi. Periksa ONU dan port tujuan.",
+                                      "Conflict. Check the ONU and destination.",
+                                  )
+                                : res?.status === 403 || res?.status === 404
+                                  ? t(
+                                        "Periksa izin dan penempatan ONU.",
+                                        "Check access and ONU placement.",
+                                    )
+                                  : t(
+                                        "Hasil belum pasti. Periksa OLT sebelum mencoba lagi.",
+                                        "Unconfirmed. Check the OLT before retrying.",
+                                    )));
                     return;
                 }
             }
@@ -299,21 +307,25 @@ async function run() {
         <ol>
             <li v-for="(r, i) in rows" :key="r.id">
                 <div>
-                    <strong>{{ r.identity.name || r.identity.serial }}</strong
-                    ><small
+                    <strong>{{
+                        r.identity.name || r.identity.serial
+                    }}</strong><small
                         >{{ r.identity.name ? r.identity.serial + " · " : ""
                         }}{{ r.olt }} · {{ path(r.binding.address) }}:{{
                             r.binding.address.onu_index
                         }}</small
                     >
                 </div>
-                <span v-if="i < sent">{{ t("Terkirim", "Sent") }}</span><span
-                    v-else-if="finished"
-                    >{{
-                        i === sent && error
-                            ? t("Periksa", "Check")
-                            : t("Belum dikirim", "Not sent")
-                    }}</span
+                <span v-if="confirmed.includes(i)">{{
+                    t("Terhapus", "Removed")
+                }}</span><span v-else-if="i < sent">{{
+                    t("Terkirim", "Sent")
+                }}</span
+                ><span v-else-if="finished">{{
+                    i === sent && error
+                        ? t("Periksa", "Check")
+                        : t("Belum dikirim", "Not sent")
+                }}</span
                 ><span v-else-if="copying && indices[i]"
                     >ID {{ indices[i] }}</span
                 >
@@ -336,7 +348,12 @@ async function run() {
             {{ sent }} / {{ rows.length }} {{ t("terkirim", "sent") }}.
             {{
                 progress ||
-                t("Periksa hasil setelah polling.", "Verify after polling.")
+                (sent && confirmed.length === sent
+                    ? t("Penghapusan terverifikasi.", "Removal verified.")
+                    : t(
+                          "Periksa hasil setelah polling.",
+                          "Verify after polling.",
+                      ))
             }}
         </p>
         <footer>

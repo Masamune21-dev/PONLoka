@@ -82,12 +82,19 @@ class OnuControlTest extends TestCase
             $row = DB::table('bindings')->where('olt_id', $device->id)->sole();
             $url = $root.'/onus/'.$row->onu_id.'/control';
             $params = ['binding_id' => $row->id, 'revision' => 1, 'serial' => $sn, 'confirm' => true, 'action' => 'delete', 'request_id' => (string) Str::uuid()];
-            $this->mock(ZteReader::class)->shouldReceive('inspect')->times(5)->andReturn(...array_map(fn ($admin) => ['serial' => $admin === 0 ? 'ZTEG00000088' : $sn, 'phase' => 3, 'admin' => $admin], [0, 1, 2, 1, 1]));
-            $this->mock(ZteControl::class)->shouldReceive('send')->times(5)->andReturnUsing(fn ($target, $profile, $op, $verify) => $verify() ? 'sent' : 'mismatch');
+            $reader = $this->mock(ZteReader::class);
+            $reader->shouldReceive('deleted')->twice()->andReturn(false, true);
+            $reader->shouldReceive('inspect')->times(7)->andReturn([], ...array_map(fn ($admin) => ['serial' => $admin === 0 ? 'ZTEG00000088' : $sn, 'phase' => 3, 'admin' => $admin], [0, 1, 2, 1, 1, 1]));
+            $this->mock(ZteControl::class)->shouldReceive('send')->times(7)->andReturnUsing(fn ($target, $profile, $op, $verify) => $verify() ? 'sent' : 'mismatch');
             $this->postJson($url, $params)->assertUnprocessable();
             $this->postJson($url, ['delete_serial' => 'wrong'] + $params)->assertStatus(409);
             $this->postJson($url, ['action' => 'arbitrary'] + $params)->assertUnprocessable();
             $this->assertDatabaseCount('onu_controls', 0);
+            $this->postJson($url, ['delete_serial' => $sn, 'request_id' => (string) Str::uuid()] + $params)
+                ->assertStatus(502)->assertJsonPath('status', 'verify_failed');
+            $this->assertDatabaseHas('onu_controls', ['binding_id' => $row->id, 'action' => 'delete', 'status' => 'verify_failed']);
+            $this->assertDatabaseHas('bindings', ['id' => $row->id, 'ended_at' => null]);
+            $this->travel(61)->seconds();
             $this->postJson($url, ['action' => 'reboot'] + $params)->assertStatus(409);
             foreach (['disable', 'enable', 'reboot', 'delete'] as $op) {
                 $this->travel(61)->seconds();
@@ -235,7 +242,34 @@ class OnuControlTest extends TestCase
             $this->assertContains('service NET gemport 3 cos 0 vlan 42', $sent);
             $post('register', ['port_id' => $dest, 'serial' => 'ZTEG00000133', 'index' => 8, 'name' => 'Test', 'type' => 'ZTE', 'wan' => 'bridge', 'services' => [['service' => 'NET', 'vlan' => 22, 'tcont' => 'GOLD'], ['service' => 'IPTV', 'vlan' => 24, 'tcont' => 'TV', 'up' => 'U', 'down' => 'D']]])->assertOk();
             $this->assertContains('gemport 2 traffic-limit upstream U downstream D', $sent);
+            $inspectPort = $oltUrl.'/ports/'.$dest.'/inspect';
+            $reader->shouldReceive('inspectPort')->twice()->andReturn(
+                [7 => ['serial' => $sn, 'phase' => 3, 'rx' => -21500, 'admin' => 1]],
+                [7 => ['serial' => 'TEST00000002', 'phase' => 3, 'rx' => -17000]]
+            );
+            $this->postJson($inspectPort)->assertOk()->assertJsonCount(1, 'rows')->assertJsonPath('rows.0.reading.rx_dbm', -21.5)->assertJsonMissingPath('rows.0.id');
+            $this->postJson($inspectPort)->assertOk()->assertJsonPath('rows.0.reading', null);
+            $this->travel(61)->seconds();
+            $current = DB::table('bindings')->where('onu_id', $row->onu_id)->whereNull('ended_at')->sole();
+            $this->postJson($url, ['request_id' => (string) Str::uuid(), 'binding_id' => $current->id, 'revision' => $current->revision, 'delete_serial' => $sn] + $params)
+                ->assertOk()->assertJsonPath('status', 'confirmed');
+            $this->assertDatabaseMissing('bindings', ['onu_id' => $row->onu_id, 'ended_at' => null]);
+
+            // A sent deletion can be confirmed even if a known duplicate remains on another PON.
+            $this->travel(61)->seconds();
+            $poll(['onus' => [$cloned]] + $reply);
+            $poll(['onus' => [$cloned, $reply['onus'][0]]] + $reply);
+            $source = DB::table('bindings')->where('onu_id', $row->onu_id)->whereNull('ended_at')->sole();
+            $this->assertSame(2, $source->port);
+            DB::table('onu_controls')->insert(['id' => (string) Str::uuid(), 'actor_id' => $user->id, 'binding_id' => $source->id,
+                'action' => 'delete', 'status' => 'sent', 'created_at' => now(), 'finished_at' => now()]);
+            $this->travel(61)->seconds();
+            $poll($reply);
+            $this->assertDatabaseHas('onu_controls', ['binding_id' => $source->id, 'status' => 'confirmed']);
+            $this->assertDatabaseHas('bindings', ['onu_id' => $row->onu_id, 'port' => 1, 'ended_at' => null]);
+
             DB::table('site_grants')->where(['site_id' => $site, 'ability' => 'olt.connection.manage'])->delete();
+            $this->postJson($inspectPort)->assertNotFound();
             $this->postJson($url, $req)->assertNotFound();
             $post('bind', $uplink)->assertNotFound();
             $this->get($oltUrl.'/register')->assertNotFound();

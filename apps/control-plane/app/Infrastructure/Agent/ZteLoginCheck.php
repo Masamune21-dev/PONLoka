@@ -4,6 +4,21 @@ namespace App\Infrastructure\Agent;
 
 class ZteLoginCheck
 {
+    protected static function cliFailure(string $command, string $body): ?string
+    {
+        if ($command === 'conf t') {
+            // A Telnet read may end mid-banner. The caller separately requires the exact config prompt.
+            $body = substr($body, 0, max((int) strrpos($body, "\r"), (int) strrpos($body, "\n")));
+            $body = preg_replace('~(?:^|[\r\n])\h*%Info\h+20272\h*:\h*Enter configuration commands, one per line\.\h*End with CTRL/Z\.?\h*(?=[\r\n]|$)~iD', '', $body);
+            if (preg_match('/(?:^|[\r\n])\h*%Warning\b/i', $body)) {
+                return 'cli_config_warning';
+            }
+        }
+
+        return preg_match('/(?:^|[\r\n])\h*(?:%|error\b|failure\b|failed\b|invalid\b|denied\b|unknown command|incomplete command|ambiguous command)/i', $body)
+            ? 'cli_rejected' : null;
+    }
+
     // One login using the saved account. No commands, enable mode, prompt responses or retries after authentication.
     public function check(string $ip, int $port, #[\SensitiveParameter] array $account): string
     {

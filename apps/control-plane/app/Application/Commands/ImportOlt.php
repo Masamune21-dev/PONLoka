@@ -35,6 +35,8 @@ final class ImportOlt
         }
         $measurements = new OltMeasurements($reply['measurements'] ?? []);
         $previous = DB::table('pon_ports')->where('olt_id', $device->id)->get(['slot', 'port', 'traffic'])->keyBy(fn ($p) => $p->slot.'/'.$p->port);
+        $minutes = (int) ($device->poll_minutes ?? 1);
+        $uptime = (string) ($system['sys_uptime'] ?? '');
         $portIndices = [];
         $ports = [];
         foreach ($reply['ports'] as $port) {
@@ -44,7 +46,7 @@ final class ImportOlt
                 throw new DomainException('PORT_CONFLICT');
             }
             $ifIndex = $portIndices["$slot/$number"] = (int) ($port['if_index'] ?? 0);
-            $ports[$slot.'/'.$number] = ['traffic' => $measurements->traffic($ifIndex, $previous->get("$slot/$number")?->traffic, (string) ($system['sys_uptime'] ?? '')), 'id' => (string) Str::uuid(), 'olt_id' => $device->id, 'slot' => $slot, 'port' => $number,
+            $ports[$slot.'/'.$number] = ['traffic' => $measurements->traffic($ifIndex, $previous->get("$slot/$number")?->traffic, $uptime, $minutes), 'id' => (string) Str::uuid(), 'olt_id' => $device->id, 'slot' => $slot, 'port' => $number,
                 'link_state' => match ($port['oper_status_code'] ?? null) {
                     1 => 'up',2 => 'down',default => 'unknown'
                 }, 'link_observed_at' => now()];
@@ -55,7 +57,9 @@ final class ImportOlt
         $tenant = $device->tenant_id;
         $active = DB::table('bindings as b')->join('onus as n', 'n.id', '=', 'b.onu_id')
             ->where('b.olt_id', $device->id)->whereNull('b.ended_at')->select('b.*', 'n.serial', 'n.version', 'n.label_revision')->lockForUpdate()->get()->keyBy('serial');
+        $reply['onus'] = ReconcileOnu::currentRows($device->id, $reply['onus']);
         $reply['onus'] = ReconcileOnu::copies($device->id, $active, $ports, $reply['onus']);
+        ReconcileOnu::deletions($device, $active, $reply['onus'], $ports);
         $frequencies = array_count_values(array_map(static fn ($onu) => strtoupper(trim($onu['serial_number'] ?? '')), $reply['onus']));
         [$observations, $conflicts] = OnuDuplicates::select($reply['onus'], $active, $ports);
         $rows = [];
@@ -108,12 +112,13 @@ final class ImportOlt
         foreach (array_chunk($rows, 100) as $batch) {
             (new SaveObservations)->save($bindings, $batch);
         }
-        ReconcileOnu::reconcile($device, $active, $frequencies, $ports);
+        ReconcileOnu::reconcile($device);
         if (array_diff($active->keys()->all(), array_keys($frequencies))) {
             throw new DomainException('INCOMPLETE_READ');
         }
         $hardware = $measurements->discovery($connection->discovery ?? null, $ports, $frequencies);
         if (is_array($reply['uplinks'] ?? null)) {
+            $lastUplinks = collect(json_decode($connection->uplinks ?? '[]', true))->keyBy('name');
             $uplinks = [];
             foreach ($reply['uplinks'] as $item) {
                 $name = $item['name'] ?? '';
@@ -121,6 +126,7 @@ final class ImportOlt
                     continue;
                 }
                 $uplinks[$name] = [
+                    'traffic' => $measurements->traffic((int) ($item['index'] ?? 0), $lastUplinks->get($name)['traffic'] ?? null, $uptime, $minutes, true),
                     'name' => $name,
                     'link' => match ($item['link'] ?? 0) {
                         1 => 'up',2 => 'down',3 => 'testing',5 => 'dormant',6 => 'absent',7 => 'lowerLayerDown',default => 'unknown'
@@ -135,6 +141,7 @@ final class ImportOlt
             $hardware['uplinks'] = json_encode(array_values($uplinks), JSON_THROW_ON_ERROR);
             $hardware['uplinks_at'] = now();
         }
+        PortTraffic::record($device, $ports, $uplinks ?? null);
         if (isset($system['cards']) && is_array($system['cards'])) {
             $cards = [];
             foreach ($system['cards'] as $item) {

@@ -1,10 +1,18 @@
 <script setup lang="ts">
+import TrafficChart from "./TrafficChart.vue";
 import OpticalModule, { type Optics } from "./OpticalModule.vue";
 import { wibStamp } from "./time";
 import { computed, nextTick, ref, watch } from "vue";
 import { useProvision } from "./provision";
 import type { Connection } from "./OltStatus.vue";
-import { Network, RefreshCw, Link2, Unlink, ScanEye } from "@lucide/vue";
+import {
+    ChartNoAxesCombined,
+    Network,
+    RefreshCw,
+    Link2,
+    Unlink,
+    ScanEye,
+} from "@lucide/vue";
 const p = defineProps<{ url: string; connection: Connection; en: boolean }>();
 const t = (a: string, b: string) => (p.en ? b : a);
 const { busy, run } = useProvision(p.url, p.en);
@@ -26,6 +34,13 @@ const items = computed(() =>
 const online = computed(
     () => items.value.filter((i) => i.link.toLowerCase() === "up").length,
 );
+const traffic = ref("");
+const graph = ref<HTMLDivElement>();
+async function showTraffic(name: string) {
+    traffic.value = traffic.value === name ? "" : name;
+    await nextTick();
+    graph.value?.scrollIntoView({ block: "nearest" });
+}
 const detail = ref<HTMLElement>();
 watch(
     () => p.connection.uplinks_at,
@@ -141,14 +156,24 @@ async function change(bind: boolean, vlan: number) {
                     <small>Admin · {{ i.admin.toUpperCase() }}</small
                     ><small>{{ i.speed ? i.speed + " Mbps" : "—" }}</small>
                 </div>
-                <button
-                    v-if="selectedPort(i.name)"
-                    :disabled="busy"
-                    @click="inspect(i.name)"
-                    :aria-label="'SFP & VLAN ' + i.name"
-                >
-                    SFP &amp; VLAN
-                </button>
+                <div class="actions">
+                    <button
+                        type="button"
+                        :aria-pressed="traffic === i.name"
+                        :aria-label="t('Trafik ', 'Traffic ') + i.name"
+                        @click="showTraffic(i.name)"
+                    >
+                        <ChartNoAxesCombined />{{ t("Trafik", "Traffic") }}
+                    </button>
+                    <button
+                        v-if="selectedPort(i.name)"
+                        :disabled="busy"
+                        @click="inspect(i.name)"
+                        :aria-label="'SFP & VLAN ' + i.name"
+                    >
+                        SFP &amp; VLAN
+                    </button>
+                </div>
             </article>
         </div>
         <p v-else>
@@ -193,6 +218,15 @@ async function change(bind: boolean, vlan: number) {
             </form>
         </details>
     </section>
+    <div v-if="traffic" ref="graph">
+        <TrafficChart
+            :url="url"
+            :port="traffic"
+            :name="traffic"
+            :en="en"
+            :refresh="connection.uplinks_at"
+        />
+    </div>
     <section
         class="panel work"
         style="scroll-margin-top: 90px"
@@ -300,6 +334,15 @@ article button {
     color: var(--accent);
     border-color: var(--border);
     font-size: 13px;
+}
+article .actions button {
+    flex: 1;
+    padding-inline: 7px;
+    white-space: nowrap;
+}
+article .actions button[aria-pressed="true"] {
+    background: var(--soft);
+    border-color: var(--accent);
 }
 article strong {
     font-size: 16px;

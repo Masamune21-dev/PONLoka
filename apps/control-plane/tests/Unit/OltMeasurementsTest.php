@@ -20,6 +20,14 @@ class OltMeasurementsTest extends TestCase
         }
     }
 
+    public function test_port_rates_use_the_configured_poll_interval(): void
+    {
+        $old = (new OltMeasurements(['counter_time' => 100, 'counters' => [42 => ['in' => '0', 'out' => '0']]]))->traffic(42, null, '100');
+        $next = new OltMeasurements(['counter_time' => 400, 'counters' => [42 => ['in' => '37500000', 'out' => '0']]]);
+        $this->assertNull(json_decode($next->traffic(42, $old, '30100', 1), true)['up_mbps']);
+        $this->assertEquals(1, json_decode($next->traffic(42, $old, '30100', 5), true)['up_mbps']);
+    }
+
     public function test_invalid_and_offline_optics(): void
     {
         $m = new OltMeasurements(['tx' => ['2.7.1' => 65535, '2.8.1' => 16000], 'distance' => ['1.7' => 65535, '1.8' => 800]]);

@@ -25,15 +25,15 @@ class ZteControl extends ZteLoginCheck
             return @snmp2_set("$row->ip:$row->udp", $secret, $oid, 'i', $value, 2000000, 0) ? 'sent' : 'unknown';
         }
         if (! in_array($action, ['delete', 'reboot'], true) || $profile->cli_transport !== 'telnet' || ! $profile->cli_secret) {
-            return 'unavailable';
+            return 'cli_profile';
         }
         $account = json_decode(OltConnection::cipher()->decryptString($profile->cli_secret), true, 4, JSON_THROW_ON_ERROR);
         if (empty($account['username']) || empty($account['password']) || preg_match('/[[:cntrl:]]/', $account['username'].$account['password'])) {
-            return 'unavailable';
+            return 'cli_profile';
         }
         $socket = @stream_socket_client("tcp://$row->ip:$profile->cli_port", $errno, $error, 3);
         if (! $socket) {
-            return 'unavailable';
+            return 'cli_connect';
         }
         try {
             $filter = new TelnetIacFilter;
@@ -59,12 +59,14 @@ class ZteControl extends ZteLoginCheck
         $iface = $host.'\(config-if\)#';
         $exec = preg_quote($prompt, '~');
         $deadline = microtime(true) + 13;
-        $exchange = function (string $command, string $expected, bool $reboot = false) use ($socket, $filter, $deadline): ?string {
+        $failure = null;
+        $exchange = function (string $command, string $expected, bool $reboot = false, bool $paged = false) use ($socket, $filter, $deadline, &$failure): ?string {
             $line = $command."\r\n";
             if (microtime(true) >= $deadline || @fwrite($socket, $line) !== strlen($line)) {
                 return null;
             }
             $body = '';
+            $pages = 0;
             while (! feof($socket) && microtime(true) < $deadline && strlen($body) < 65536) {
                 $chunk = @fread($socket, 4096);
                 if ($chunk === false) {
@@ -77,9 +79,19 @@ class ZteControl extends ZteLoginCheck
                 if ($reply !== '' && @fwrite($socket, $reply) !== strlen($reply)) {
                     return null;
                 }
-                $body .= preg_replace('/\x1b\[[0-9;?]*[a-zA-Z]/', '', $text);
-                if (preg_match('/(?:^|[\r\n])\s*(?:%|error\b|failure\b|failed\b|invalid\b|denied\b|unknown command)/i', $body)) {
+                $body = preg_replace('/\x1b\[[0-9;?]*[a-zA-Z]|\x08/', '', $body.$text);
+                $failure = self::cliFailure($command, $body);
+                if ($failure !== null) {
                     return null;
+                }
+                // Only the read-only detail command can advance a pager.
+                if ($paged && preg_match('/--\h*More\h*--\h*$/iD', $body, $marker)) {
+                    if (++$pages > 16 || @fwrite($socket, ' ') !== 1) {
+                        return null;
+                    }
+                    $body = substr($body, 0, -strlen($marker[0]));
+
+                    continue;
                 }
                 if ($reboot && preg_match('~(?:^|[\r\n])[^\r\n]*\breboot\b[^\r\n]*(?:\[y/n\]|\(y/n\)|yes/no)[ ?:]*$~iD', rtrim($body))) {
                     if (@fwrite($socket, "y\r\n") !== 3) {
@@ -97,17 +109,29 @@ class ZteControl extends ZteLoginCheck
 
             return null;
         };
-        if ($exchange('terminal length 0', $exec) === null) {
-            return 'unavailable';
+        // Some C3xx accounts reject terminal length 0. Read the paged output directly.
+        $detail = $exchange("show gpon onu detail-info $onu", $exec, paged: true);
+        if ($detail === null) {
+            return 'cli_detail';
         }
-        $detail = $exchange("show gpon onu detail-info $onu", $exec);
-        if (! $detail || ! preg_match('~^\h*ONU interface\h*:\h*'.preg_quote($onu, '~').'\h*\r?$~mi', $detail)
-            || ! preg_match('/^\h*(?:Serial number|SN)\h*:\h*([A-Z0-9]{12,16})\h*\r?$/mi', $detail, $sn)
-            || strtoupper($sn[1]) !== $row->serial) {
-            return 'mismatch';
+        $detail = str_replace(["\r\n", "\r"], "\n", $detail);
+        $interfaces = preg_match_all('~^\h*(?:ONU interface\h*:\h*(\S+)|(gpon-onu_\d+/\d+/\d+:\d+)\h+detail info\h*:)\h*$~mi', $detail, $matches, PREG_SET_ORDER);
+        $serials = preg_match_all('/^\h*(?:Serial number|SN)\h*:\h*(\S+)\h*$/mi', $detail, $sn);
+        if (! $interfaces || ! $serials) {
+            return 'cli_identity';
+        }
+        foreach ($matches as $match) {
+            if (strtolower($match[1] ?: $match[2]) !== $onu) {
+                return 'mismatch';
+            }
+        }
+        foreach ($sn[1] as $serial) {
+            if (! preg_match('/^[A-Z0-9]{12,16}$/iD', $serial) || strtoupper($serial) !== $row->serial) {
+                return 'mismatch';
+            }
         }
         if ($exchange('conf t', $config) === null) {
-            return 'unavailable';
+            return $failure ?? 'cli_config';
         }
         if ($action === 'reboot') {
             if ($exchange("pon-onu-mng $onu", $mng) === null) {
@@ -119,13 +143,13 @@ class ZteControl extends ZteLoginCheck
 
             return $exchange('reboot', $mng, true) !== null ? 'sent' : 'unknown';
         }
-        if ($action !== 'delete' || $exchange("interface gpon-olt_$port",$iface) === null) {
-            return 'unavailable';
+        if ($action !== 'delete' || $exchange("interface gpon-olt_$port", $iface) === null) {
+            return 'cli_port';
         }
         if (! $verify()) {
             return 'mismatch';
         }
 
-        return $exchange("no onu $row->onu_index",$iface) !== null ? 'sent' : 'unknown';
+        return $exchange("no onu $row->onu_index", $iface) !== null ? 'sent' : 'unknown';
     }
 }

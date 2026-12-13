@@ -60,7 +60,7 @@ class ZteProvisionTest extends TestCase
         $client=stream_socket_accept($server,4);
         stream_set_timeout($client,4);
         fwrite($client,'Username: ');
-        $steps=['lab'=>'Password: ','token'=>'LAB#','terminal length 0'=>'LAB#','conf t'=>'LAB(config)#','gpon'=>'LAB(config-gpon)#','profile traffic LAB sir 128 pir 512'=>'LAB(config-gpon)#','exit'=>'LAB(config)#','end'=>'LAB#'];
+        $steps=['lab'=>'Password: ','token'=>'LAB#','terminal length 0'=>'LAB#',"conf t"=>"%Info 20272: Enter configuration commands, one per line. End with CTRL/Z.\r\nLAB(config)#",'gpon'=>'LAB(config-gpon)#','profile traffic LAB sir 128 pir 512'=>'LAB(config-gpon)#','exit'=>'LAB(config)#','end'=>'LAB#'];
         foreach($steps as $line=>$prompt){
             if(trim(fgets($client))!==$line)exit(2);
             if($argv[1]==='reject'&&str_starts_with($line,'profile')){

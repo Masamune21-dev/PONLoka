@@ -222,21 +222,25 @@ final class LiveOltTest extends TestCase
             $reply['onus'][0]['if_index'] = 22;
             $reply['system']['sys_uptime'] = '12000';
             $reply['measurements'] = ['discovery' => [['serial' => 'ABCD00000001', 'slot' => 1, 'port' => 1]], 'tx' => ['22.5.1' => 16194], 'distance' => ['11.5' => 7725], 'counter_time' => 160, 'counters' => [11 => ['in' => '7500100', 'out' => '15000100']]];
+            $reply['uplinks'] = [['name' => 'xgei_1/19/1', 'index' => 33, 'link' => 1]];
+            $reply['measurements']['counters'][33] = $reply['measurements']['counters'][11];
+            $at = now()->timestamp;
+            $reply['measurements']['counter_time'] = $at;
             $partial = $reply;
             $partial['onus'] = [];
             $partial['ports'][0]['oper_status_code'] = 2;
             $duplicates = $reply;
             $duplicates['system']['sys_uptime'] = '6000';
-            $duplicates['measurements']['counter_time'] = 100;
-            $duplicates['measurements']['counters'][11] = ['in' => '100', 'out' => '100'];
+            $duplicates['measurements']['counter_time'] = $at - 60;
+            $duplicates['measurements']['counters'][33] = $duplicates['measurements']['counters'][11] = ['in' => '100', 'out' => '100'];
             foreach ([6, 7] as $index) {
                 $duplicates['onus'][] = ['serial_number' => 'ZTEG00000088', 'onu_id' => $index] + $reply['onus'][0];
             }
             $collision = $reply;
             // A warning still commits independent PON counters between these two samples.
             $collision['system']['sys_uptime'] = '9000';
-            $collision['measurements']['counter_time'] = 130;
-            $collision['measurements']['counters'][11] = ['in' => '3750100', 'out' => '7500100'];
+            $collision['measurements']['counter_time'] = $at - 30;
+            $collision['measurements']['counters'][33] = $collision['measurements']['counters'][11] = ['in' => '3750100', 'out' => '7500100'];
             $collision['onus'][] = ['onu_id' => 8] + $reply['onus'][0];
             $reader = $this->mock(ZteReader::class);
             $reader->shouldReceive('read')->times(4)->andReturn($duplicates, $collision, $reply, $partial);
@@ -256,6 +260,14 @@ final class LiveOltTest extends TestCase
             $this->artisan('nms:poll')->assertSuccessful();
             $this->assertSame(null, DB::table('olt_connections')->value('error'));
             $this->get($url.'/unconfigured')->assertInertia(fn ($p) => $p->where('oltSection', 'unconfigured')->where('connection.discovery.0.serial', 'ABCD00000001')->where('connection.discovery_ok', true)->missing('connection.ip')->missing('connection.catalog')->missing('ports.0.members'));
+            $portId = DB::table('pon_ports')->where('olt_id', $id)->sole()->id;
+            $traffic = $url.'/traffic?minutes=15&interface=';
+            $this->getJson($traffic.$portId)->assertOk()->assertJsonCount(3, 'samples')
+                ->assertJsonPath('samples.0.up_mbps', null)->assertJsonPath('samples.2.up_mbps', 1)
+                ->assertJsonPath('samples.2.down_mbps', 2)->assertJsonMissingPath('samples.2.in');
+            $this->getJson($traffic.'xgei_1/19/1')->assertOk()
+                ->assertJsonPath('samples.2.down_mbps', 1)->assertJsonPath('samples.2.up_mbps', 2);
+            $this->getJson($url.'/traffic?minutes=999&interface='.$portId)->assertUnprocessable();
             $this->get($url)->assertInertia(fn ($p) => $p->where('oltSection', 'detail')->missing('connection.discovery')->missing('connection.catalog')->where('ports.0.traffic.up_mbps', 1)->missing('ports.0.traffic.in')->where('connection.cards.0.model', 'GTGH')->where('connection.cards.0.index', 30));
             $this->get('/t/'.$tenant.'/onus')->assertInertia(fn ($p) => $p->where('causes.0.code', 9)->where('causes.0.label', 'DyingGasp'));
             $directory = '/api/v2/tenants/'.$tenant.'/onus';
@@ -292,6 +304,7 @@ final class LiveOltTest extends TestCase
             $this->assertDatabaseHas('olt_connections', ['error' => 'NOT_ALLOWED']);
             DB::table('site_grants')->where(['site_id' => $site, 'ability' => 'olt.connection.manage'])->delete();
             $this->get($url)->assertOk()->assertDontSee($data['ip']);
+            $this->getJson($traffic.'xgei_1/19/1')->assertNotFound();
             $this->get($url.'/profiles')->assertNotFound();
             $this->postJson($inspect, $params)->assertNotFound();
             $this->get($url.'/unconfigured')->assertOk()->assertDontSee($data['ip']);

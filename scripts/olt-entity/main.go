@@ -98,6 +98,18 @@ func main() {
 	}
 	defer c.Conn.Close()
 	if len(os.Args) == 4 {
+		if os.Args[3] == "deleted" {
+			json.NewEncoder(os.Stdout).Encode(deleted(c))
+			return
+		}
+		if os.Args[3] == "port" {
+			var rows []targetONU
+			if json.NewDecoder(os.Stdin).Decode(&rows) != nil {
+				os.Exit(1)
+			}
+			json.NewEncoder(os.Stdout).Encode(inspectPort(rows, c.Get))
+			return
+		}
 		if os.Args[3] == "onu" {
 			json.NewEncoder(os.Stdout).Encode(checkONU(c))
 			return
